@@ -1,0 +1,13 @@
+@import "tailwindcss";
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --color-ink: #0f2a2e;
+  --color-teal: #0e9477;
+  --color-signal: #f2b705;
+  --color-paper: #eef3f1;
+  --color-alert: #c2410c;
+  --color-line: #dbe5e2;
+}
+body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); }
+:focus-visible { outline: 2px solid var(--color-teal); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

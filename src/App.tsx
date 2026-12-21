@@ -1,0 +1,29 @@
+import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { AuthProvider } from "./lib/auth";
+import Layout, { NAV } from "./components/Layout";
+import Login from "./pages/Login";
+import Dashboard from "./pages/Dashboard";
+import Inventory from "./pages/Inventory";
+import Audit from "./pages/Audit";
+import Assistant from "./pages/Assistant";
+import Approval from "./pages/Approval";
+import Placeholder from "./pages/Placeholder";
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route element={<Layout />}>
+            <Route index element={<Dashboard />} />
+            <Route path="persediaan" element={<Inventory />} />
+            <Route path="asisten" element={<Assistant />} />
+            <Route path="persetujuan" element={<Approval />} />
+            <Route path="audit" element={<Audit />} />
+            {NAV.filter((n) => !n.ready).map((n) => <Route key={n.to} path={n.to} element={<Placeholder title={n.label} />} />)}
+          </Route>
+        </Routes>
+      </AuthProvider>
+    </BrowserRouter>
+  );
+}
