@@ -17,10 +17,11 @@ export const NAV = [
 ];
 const ROLE_LABEL: Record<Role, string> = { Owner: "Pemilik Toko", Admin: "Admin Toko", Staf: "Staf Toko" };
 export default function Layout() {
-  const { user, setRole, logout } = useAuth();
+  const { user, loading, demo, setRole, logout } = useAuth();
   const { pathname } = useLocation();
   const [pending, setPending] = useState(0);
   useEffect(() => { getPOs().then((p) => setPending(p.filter((x) => x.status === "draft").length)); }, [pathname]);
+  if (loading) return <p className="p-8 text-ink/60">Memuat…</p>;
   if (!user) return <Navigate to="/login" replace />;
   const current = NAV.find((n) => n.to === pathname);
   if (current && !current.roles.includes(user.role)) return <Navigate to="/" replace />;
@@ -41,13 +42,13 @@ export default function Layout() {
           <p className="mt-4 hidden px-3 text-xs text-white/40 md:block">Segera hadir</p>
           {items.filter((n) => !n.ready).map(link)}
         </nav>
-        <div className="hidden rounded-lg bg-white/8 p-3 md:mt-auto md:block">
+        <div className={`mt-4 hidden rounded-lg bg-white/8 p-3 ${demo ? "md:block" : ""}`}>
           <p className="text-xs text-white/60">Mode demo: ganti peran</p>
           <div className="mt-2 grid grid-cols-3 gap-1">
             {(["Owner", "Admin", "Staf"] as Role[]).map((r) => <button key={r} onClick={() => setRole(r)} className={`rounded-md py-1 text-xs font-semibold ${user.role === r ? "bg-teal text-white" : "bg-ink/60 text-white/70"}`}>{r}</button>)}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-3 md:border-t md:border-white/15 md:pt-3">
+        <div className="flex shrink-0 items-center gap-3 md:mt-auto md:border-t md:border-white/15 md:pt-3">
           <div className="grid size-9 place-items-center rounded-full bg-signal text-sm font-bold text-ink">{user.name.slice(0, 2).toUpperCase()}</div>
           <div className="text-sm leading-tight"><div className="font-semibold">{user.name}</div><div className="text-xs text-white/60">{ROLE_LABEL[user.role]}</div></div>
           <button onClick={logout} className="ml-auto text-xs text-white/60 underline">Keluar</button>
