@@ -64,3 +64,13 @@ order by created_at desc, id desc limit 25;
 ### Jika Daftar akun gagal memuat saat development
 
 Jalankan FastAPI dan Vite dalam dua terminal dari root project. Login memakai Supabase langsung, sedangkan Daftar akun dan Audit Log membutuhkan proses FastAPI. Untuk mengecek proses tersebut, buka http://localhost:8000/api/v1/health. Jika koneksi ditolak, jalankan `backend\.venv\Scripts\python -m uvicorn backend.main:app --reload --port 8000`, tunggu startup selesai, lalu klik **Muat ulang**. Jika health merespons tetapi browser memblokir request, cocokkan origin Vite dengan FRONTEND_ORIGIN. Konfigurasi development port 5173 mengizinkan localhost dan 127.0.0.1. Untuk port atau domain lain, atur origin yang persis dan restart FastAPI.
+
+## Agen AI dan approval PO
+
+1. Review lalu jalankan `supabase/migrations/004_agent_approval.sql` (butuh 001 sampai 003).
+2. Di `backend/.env.local` isi `LLM_API_KEY` dan `LLM_MODEL`. Untuk Gemini isi juga `LLM_BASE_URL` (lihat `backend/.env.example`). Model harus mendukung function calling.
+3. Restart FastAPI, masuk sebagai Admin atau Owner, buka Asisten AI.
+
+Tool agen: `make_plan`, `get_inventory_status`, `get_sales_history`, `calculate_reorder_recommendation`, `create_purchase_order_draft`. Tidak ada tool approval. Keputusan hanya lewat akun Owner, dan database memeriksa ulang harga, supplier, stok, dan total sebelum menyetujui.
+
+Tes: `backend\.venv\Scripts\python -m unittest backend.test_accounts backend.test_agent`

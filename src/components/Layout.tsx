@@ -71,7 +71,7 @@ export default function Layout() {
           <span className="rounded-full bg-teal/12 px-3 py-1 text-xs font-semibold text-teal">Toko buka</span>
           <span className="text-sm text-ink/60">{new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "short", year: "numeric" })}</span>
         </header>
-        <main className="max-w-6xl p-5 md:p-8">{error && <p role="alert">{error}</p>}{["/", "/asisten", "/persetujuan", "/persediaan"].includes(current.to) && <p className="mb-4 rounded-lg bg-signal/20 p-3 text-sm">Pratinjau dengan data contoh. Tindakan di modul ini hanya simulasi.</p>}<Outlet /></main>
+        <main className="max-w-6xl p-5 md:p-8">{error && <p role="alert">{error}</p>}{["/", "/persediaan"].includes(current.to) && <p className="mb-4 rounded-lg bg-signal/20 p-3 text-sm">Pratinjau dengan data contoh. Tindakan di modul ini hanya simulasi.</p>}<Outlet /></main>
         {supportsPasskeys && <BiometricPrompt />}
       </div>
     </div>

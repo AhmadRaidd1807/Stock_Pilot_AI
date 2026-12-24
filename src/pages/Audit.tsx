@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { accountRequest } from "../lib/accounts";
 import { Badge, Card } from "../components/ui";
 
@@ -6,28 +6,36 @@ interface AuditRow {
   id: number;
   actor_id: string | null;
   actor_label: string | null;
-  action: string;
   entity: string | null;
   description: string | null;
   result: string;
   created_at: string;
 }
 
+const RESULTS = {
+  success: { label: "Berhasil", tone: "ok" },
+  pending: { label: "Menunggu", tone: "warn" },
+  rejected: { label: "Ditolak", tone: "bad" },
+  failed: { label: "Gagal", tone: "bad" },
+} as const;
 const pageSize = 25;
-const control = "rounded-lg border border-line bg-paper px-3 py-2 text-sm disabled:opacity-50";
+const button = "rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold hover:border-teal disabled:opacity-40 disabled:hover:border-line";
+
+const result = (value: string) => RESULTS[value as keyof typeof RESULTS] ?? { label: value, tone: "mute" as const };
+// ID mentah tidak berguna bagi pembaca, jadi disembunyikan.
+const target = (value: string | null) => (value && !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value) ? value : "");
+const time = (value: string) => new Date(value).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+const day = (value: string) => new Date(value).toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
 export default function Audit() {
   const [rows, setRows] = useState<AuditRow[]>([]);
-  const [action, setAction] = useState("");
-  const [result, setResult] = useState("");
-  const [query, setQuery] = useState({ action: "", result: "", page: 0 });
+  const [query, setQuery] = useState({ result: "", page: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ offset: String(query.page * pageSize), limit: String(pageSize + 1) });
-    if (query.action) params.set("action", query.action);
     if (query.result) params.set("result", query.result);
     setLoading(true);
     setError("");
@@ -38,35 +46,39 @@ export default function Audit() {
     return () => controller.abort();
   }, [query]);
 
-  function filter(event: FormEvent) {
-    event.preventDefault();
-    setQuery({ action: action.trim(), result: result.trim(), page: 0 });
-  }
+  const shown = rows.slice(0, pageSize);
+  const days = [...new Set(shown.map(row => day(row.created_at)))];
 
-  return <div className="space-y-5">
-    <div><h1 className="text-2xl font-extrabold">Audit Log</h1><p className="text-ink/60">Riwayat aktivitas yang tercatat di toko.</p></div>
-    <Card className="p-0">
-      <form onSubmit={filter} className="flex flex-wrap gap-2 border-b border-line p-4">
-        <input className={control} aria-label="Filter aksi" placeholder="Kode aksi" maxLength={120} value={action} onChange={e => setAction(e.target.value)} />
-        <input className={control} aria-label="Filter hasil" placeholder="Hasil, misalnya success" maxLength={80} value={result} onChange={e => setResult(e.target.value)} />
-        <button className={control}>Terapkan</button>
-        <button type="button" className={control} onClick={() => setQuery({ ...query })}>Muat ulang</button>
-      </form>
-      {loading ? <p role="status" className="p-4">Memuat aktivitas…</p> : error ? <p role="alert" className="p-4 text-alert">{error}</p> :
-        !rows.length ? <p className="p-4">Belum ada aktivitas yang cocok.</p> :
-        <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm">
-          <thead className="text-ink/55"><tr><th className="p-3">Waktu</th><th>Aktor</th><th>Aksi</th><th>Objek</th><th>Keterangan</th><th>Hasil</th></tr></thead>
-          <tbody>{rows.slice(0, pageSize).map(row => <tr key={row.id} className="border-t border-line">
-            <td className="whitespace-nowrap p-3">{new Date(row.created_at).toLocaleString("id-ID")}</td>
-            <td>{row.actor_label || row.actor_id || "Sistem"}</td><td className="font-mono text-xs">{row.action}</td>
-            <td>{row.entity}</td><td>{row.description}</td><td><Badge tone={row.result === "success" ? "ok" : "mute"}>{row.result}</Badge></td>
-          </tr>)}</tbody>
-        </table></div>}
-      <div className="flex items-center gap-2 p-4">
-        <button className={control} disabled={loading || !query.page} onClick={() => setQuery({ ...query, page: query.page - 1 })}>Sebelumnya</button>
-        <span className="text-sm">Halaman {query.page + 1}</span>
-        <button className={control} disabled={loading || !!error || rows.length <= pageSize} onClick={() => setQuery({ ...query, page: query.page + 1 })}>Berikutnya</button>
-      </div>
-    </Card>
+  return <div className="max-w-3xl space-y-5">
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div><h1 className="text-2xl font-extrabold">Audit Log</h1><p className="text-ink/60">Siapa melakukan apa di toko, dan hasilnya.</p></div>
+      <button className={button} onClick={() => setQuery({ ...query })}>Muat ulang</button>
+    </div>
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Saring hasil">
+      {[["", "Semua"], ...Object.entries(RESULTS).map(([key, value]) => [key, value.label])].map(([key, label]) =>
+        <button key={key} aria-pressed={query.result === key} onClick={() => setQuery({ result: key, page: 0 })}
+          className={`rounded-full px-4 py-2 text-sm font-semibold ${query.result === key ? "bg-ink text-white" : "border border-line bg-white"}`}>{label}</button>)}
+    </div>
+    {loading ? <p role="status">Memuat aktivitas…</p>
+      : error ? <p role="alert" className="text-alert">{error}</p>
+      : !shown.length ? <Card><p>Belum ada aktivitas untuk saringan ini.</p></Card>
+      : days.map(date => <section key={date}>
+        <h2 className="mb-2 text-sm font-bold text-ink/60">{date}</h2>
+        <Card className="divide-y divide-line py-1">
+          {shown.filter(row => day(row.created_at) === date).map(row => <article key={row.id} className="flex gap-3 py-3">
+            <time className="w-12 shrink-0 text-sm tabular-nums text-ink/50">{time(row.created_at)}</time>
+            <div className="min-w-0 flex-1 break-words">
+              <p className="text-sm font-semibold">{row.description || "Aktivitas tercatat"}</p>
+              <p className="text-sm text-ink/60">{[row.actor_label || "Sistem", target(row.entity)].filter(Boolean).join(" · ")}</p>
+            </div>
+            <div className="shrink-0"><Badge tone={result(row.result).tone}>{result(row.result).label}</Badge></div>
+          </article>)}
+        </Card>
+      </section>)}
+    <div className="flex items-center gap-3">
+      <button className={button} disabled={loading || !query.page} onClick={() => setQuery({ ...query, page: query.page - 1 })}>Sebelumnya</button>
+      <span className="text-sm text-ink/60">Halaman {query.page + 1}</span>
+      <button className={button} disabled={loading || !!error || rows.length <= pageSize} onClick={() => setQuery({ ...query, page: query.page + 1 })}>Berikutnya</button>
+    </div>
   </div>;
 }
