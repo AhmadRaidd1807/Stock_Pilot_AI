@@ -1,13 +1,13 @@
 // Satu-satunya pintu data. Tahap 2–4: ganti isi fungsi ini dengan Supabase / FastAPI.
-import { activities, audit, movement, pos, products } from "./mock";
+import { activities, movement, pos, products } from "./mock";
 import { statusOf } from "./format";
-import { Activity, AgentReply, AuditEntry, Movement, PO, Product } from "./types";
+import { Activity, AgentReply, Movement, PO, Product } from "./types";
 const wait = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 150));
 let poStore: PO[] = [...pos];
 export const getProducts = (): Promise<Product[]> => wait(products);
 export const getMovement = (): Promise<Movement[]> => wait(movement);
 export const getActivities = (): Promise<Activity[]> => wait(activities);
-export const getAudit = (): Promise<AuditEntry[]> => wait(audit);
+
 export const getPOs = (): Promise<PO[]> => wait([...poStore]);
 export const decidePO = (id: string, status: "approved" | "rejected"): Promise<PO[]> => {
   poStore = poStore.map((p) => (p.id === id ? { ...p, status } : p));

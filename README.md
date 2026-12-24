@@ -1,24 +1,62 @@
-# StockPilot AI – Frontend + Supabase (Tahap 2)
+# StockPilot AI
 
-## Menjalankan
-`npm install && npm run dev` — tanpa `.env.local` aplikasi berjalan dalam **mode demo** (data contoh).
+Foundation Phase 1 untuk tim pada branch revan. Frontend React memakai Supabase Auth, FastAPI mengatur daftar akun serta pembuatan akun staf. Dashboard dan modul operasional lama merupakan pratinjau data contoh.
 
-## Menyambungkan Supabase
-1. Buat project di supabase.com.
-2. SQL Editor: jalankan `supabase/migrations/001_schema.sql`, lalu `supabase/seed.sql`.
-3. Authentication → Users → Add user (centang Auto Confirm). Buat satu akun per peran.
-4. Jadikan akun pertama Owner (SQL Editor):
-   `update profiles set role = 'owner', full_name = 'Nama Anda' where id = (select id from auth.users where email = 'email@anda.com');`
-   Peran lain: `'admin'` atau `'staf'` (default akun baru adalah staf).
-5. Salin `.env.example` menjadi `.env.local`, isi URL dan anon key dari Settings → API.
-6. Restart `npm run dev`, login dengan email dan password.
+## Menjalankan lokal
 
-Penting: jangan memakai `service_role` key di frontend, dan jangan commit `.env.local`.
+1. Gunakan Node yang kompatibel dengan lockfile, lalu jalankan `npm ci` jika dependency belum terpasang.
+2. Salin `.env.example` ke `.env.local` hanya jika file lokal belum ada. Isi public key project tim. Project URL dan VITE_API_URL sudah dicontohkan.
+3. Di direktori proyek jalankan `npm run dev`. Untuk build gunakan `npm run build`.
+4. Buat virtual environment dengan `python -m venv backend/.venv`. Pada Windows jalankan `backend\.venv\Scripts\python -m pip install -r backend/requirements.txt`.
+5. Salin `backend/.env.example` ke `backend/.env.local` jika belum ada. Atur SUPABASE_URL dan SUPABASE_ANON_KEY ke project yang sama. SUPABASE_SERVICE_ROLE_KEY hanya disimpan di backend. Isi dengan secret key atau legacy service role key. FRONTEND_ORIGIN harus cocok persis dengan origin browser.
+6. Jalankan `backend\.venv\Scripts\python -m uvicorn backend.main:app --port 8000`. GET /api/v1/health memeriksa proses API. GET /api/v1/me memerlukan bearer token dan memeriksa Auth serta profil.
 
-## Keamanan yang sudah dipasang di database
-- RLS aktif di semua tabel; anon tidak bisa membaca apa pun.
-- Hanya Owner yang bisa approve/reject PO (RLS + trigger, berlaku juga untuk service role/AI).
-- Audit log tidak bisa diubah atau dihapus dari klien; terisi otomatis oleh trigger.
-- Stok berubah hanya lewat `stock_movements`; penjualan otomatis menjadi stok keluar.
+Saat deployment, gunakan HTTPS untuk frontend dan API. Tetapkan VITE_API_URL saat frontend dibangun dan FRONTEND_ORIGIN di backend. Vercel rewrite yang tersedia melayani SPA.
 
-Roadmap: 1 Frontend ✔ → 2 Supabase ✔ → 3 CRUD nyata (ganti `src/lib/api.ts`) → 4 FastAPI + OpenAI Agent → 5 Anomali, kedaluwarsa, scheduler, PWA.
+## Akses
+
+| Peran | Daftar akun | Buat akun staf | Persetujuan PO |
+|---|---|---|---|
+| Owner | Ya | Tidak | Ya, modul masih simulasi |
+| Admin | Ya | Ya | Baca |
+| Staf | Tidak | Tidak | Tidak |
+
+GET /api/v1/users menerima limit dan offset. POST /api/v1/users menerima full_name, email, password (12–72 karakter). Akun dibuat terkonfirmasi oleh Admin. Verifikasi alamat penerima sebelum penyerahan kredensial melalui kanal privat. Role staf berasal dari default database dan trigger profil. Perubahan peran melalui API tidak tersedia. Daftar memakai profil, sehingga tidak mengekspos metadata privat Auth.
+
+## Review sebelum mengaktifkan provisioning
+
+- Jalankan `supabase/checks/phase_1_readonly.sql` di SQL Editor dan bandingkan dengan `docs/PHASE_1_AUDIT.md`. Tinjau kesembilan tabel, FK, enum/default role staf, policy, grants, isi fungsi serta trigger aktif pada auth.users. Pastikan setiap akun memiliki profil. Verifikasi trigger mengisi role staf tanpa mempercayai metadata pengguna.
+- Periksa Authentication settings agar pendaftaran publik dinonaktifkan. Tinjau juga provider login yang aktif. Hubungkan secret provisioning hanya sesudah konfigurasi tersebut terverifikasi.
+- Migration tambahan `002_readonly_profiles.sql` mencabut operasi tulis profil bagi klien dan menghapus policy update Owner lama. Periksa grant tingkat kolom dan policy tambahan di server. Minta persetujuan sebelum penerapan. Simpan definisi policy dan grant live jika rollback diperlukan. Trigger profil SECURITY DEFINER memerlukan hak insert milik pembuat fungsi.
+- Migration awal dan seed adalah arsip baseline. Menjalankan ulang pada project bersama berisiko konflik dan menggandakan data.
+- Uji dengan akun terpisah untuk ketiga role pada lingkungan yang disetujui. Cek login, reload, logout, navigasi langsung /akun/, daftar pengguna dan penolakan POST bagi Owner/Staf. Uji duplikasi email serta profil yang hilang. Passkey memerlukan dukungan perangkat, origin aman dan konfigurasi Auth yang sesuai.
+
+## Pengujian lokal
+
+Jalankan `backend\.venv\Scripts\python -m unittest backend.test_accounts` dari root setelah dependency terpasang. Suite menggunakan mock HTTP upstream untuk memeriksa matriks akses, sesi invalid, profil hilang, penolakan field role dan duplikasi email.
+
+## Verifikasi koneksi Phase 1
+
+Gunakan virtual environment backend yang sudah terpasang. Buka aplikasi di http://localhost:5173/login. FastAPI di http://localhost:8000/ menyajikan informasi REST API, dokumentasi di /docs dan status di /api/v1/health. Jika port frontend berbeda, samakan FRONTEND_ORIGIN di backend dengan origin yang tampil pada Vite lalu restart backend. Mulai ulang Vite setelah mengedit env dan build ulang untuk deployment.
+
+Base URL akun mencakup /api/v1 karena client menambahkan /users. Untuk memeriksa pasangan URL dan publishable key tanpa menampilkan credential, jalankan dari root project pada CMD:
+
+```cmd
+backend\.venv\Scripts\python -c "from dotenv import dotenv_values; import httpx; c=dotenv_values('.env.local'); print(httpx.get(c['VITE_SUPABASE_URL']+'/auth/v1/settings', headers={'apikey':c['VITE_SUPABASE_ANON_KEY']}, timeout=15).status_code)"
+```
+
+HTTP 200 mengonfirmasi koneksi settings. HTTP 401 berarti pasangan URL dan key yang dikirim ditolak. Sesudah mendapat 200, masuk dengan akun Owner melalui form, buka Daftar akun, pastikan daftar termuat tanpa form pembuatan staf, refresh, lalu keluar dan coba buka /akun lagi. Simpan password hanya di perangkat pengguna.
+
+## Audit pembuatan staf
+
+Terapkan migration 003_staff_creation_audit.sql hanya setelah review dan persetujuan. Periksa grants dan RLS dengan supabase/checks/staff_audit_readonly.sql. Sesudah migration, service_role harus dapat mengeksekusi fungsi record_staff_creation, sedangkan anon dan authenticated tidak. Periksa juga audit_read untuk manager dan hak SELECT authenticated. Deployment backend dan frontend menggunakan API versi ini harus dikoordinasikan dengan migration.
+
+POST /api/v1/users mengembalikan 201 setelah profil staf dan pencatatan STAFF_ACCOUNT_CREATED terkonfirmasi. HTTP 202 berarti akun Authentication sudah dibuat dan pencatatan belum terkonfirmasi. Setelah memeriksa koneksi, migration, dan keberadaan profil, Admin pembuat membuka Daftar akun lalu memilih **Periksa audit** pada baris staf tersebut. Ini juga berlaku jika browser kehilangan respons sesudah akun dibuat. Endpoint POST /api/v1/users/{staff_id}/reconcile-audit memverifikasi marker pembuat di app_metadata Auth dan mengonfirmasi atau melengkapi satu catatan. Akun lama tanpa marker memerlukan bukti pembuat terpisah untuk backfill melalui proses yang direview. Jika profil belum tersedia, gunakan UUID dari respons 202 untuk investigasi trigger sebelum rekonsiliasi.
+
+GET /api/v1/audit-logs menerima offset, limit (1–100), action dan result. Bandingkan hasil di halaman Audit Log dan sesudah refresh. Untuk uji baca live di SQL Editor:
+
+```sql
+select actor_id, actor_label, entity, result, created_at
+from public.audit_logs where action = 'STAFF_ACCOUNT_CREATED'
+order by created_at desc, id desc limit 25;
+```

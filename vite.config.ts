@@ -1,4 +1,18 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-export default defineConfig({ plugins: [react(), tailwindcss()] });
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "VITE_");
+  // Fail before Vite serializes any privileged Supabase key into browser assets.
+  for (const value of Object.values(env)) {
+    if (value.startsWith("sb_secret_")) throw new Error("Secret Supabase ditemukan dalam konfigurasi frontend.");
+    if (value.startsWith("eyJ")) {
+      let role;
+      try { role = JSON.parse(Buffer.from(value.split(".")[1], "base64url").toString()).role; }
+      catch { continue; }
+      if (role === "service_role") throw new Error("Service role key ditemukan dalam konfigurasi frontend.");
+    }
+  }
+  return { plugins: [react(), tailwindcss()] };
+});

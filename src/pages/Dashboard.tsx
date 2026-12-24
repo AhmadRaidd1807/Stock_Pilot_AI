@@ -45,7 +45,7 @@ export default function Dashboard() {
           </table></div>
         </Card>
         <section className="rounded-xl bg-ink p-5 text-white">
-          <div className="flex items-center justify-between"><h2 className="font-bold">Catatan AI hari ini</h2><span className="rounded-full bg-signal px-2 py-0.5 text-xs font-bold text-ink">Live</span></div>
+          <div className="flex items-center justify-between"><h2 className="font-bold">Catatan AI hari ini</h2><span className="rounded-full bg-signal px-2 py-0.5 text-xs font-bold text-ink">Contoh</span></div>
           <ul className="mt-4 space-y-3 text-sm leading-relaxed">
             <li className="border-l-2 border-signal pl-3"><b>{critical.length} produk</b> berstatus kritis atau habis dan perlu dipesan segera.</li>
             <li className="border-l-2 border-signal pl-3"><b>{need.length} produk</b> berada di bawah stok minimum.</li>

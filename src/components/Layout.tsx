@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
-import { getPOs } from "../lib/api";
+import { supportsPasskeys } from "../lib/supabase";
 import { Role } from "../lib/types";
 const ALL: Role[] = ["Owner", "Admin", "Staf"], OA: Role[] = ["Owner", "Admin"];
 export const NAV = [
@@ -10,6 +10,7 @@ export const NAV = [
   { to: "/asisten", label: "Asisten AI", roles: OA, ready: true },
   { to: "/persetujuan", label: "Persetujuan PO", roles: OA, ready: true },
   { to: "/audit", label: "Audit Log", roles: OA, ready: true },
+  { to: "/akun", label: "Daftar akun", roles: OA, ready: true },
   { to: "/pengaturan", label: "Pengaturan", roles: ALL, ready: true },
   { to: "/penjualan", label: "Penjualan", roles: ALL, ready: false },
   { to: "/supplier", label: "Supplier", roles: OA, ready: false },
@@ -35,18 +36,15 @@ function BiometricPrompt() {
   );
 }
 export default function Layout() {
-  const { user, loading, demo, setRole, logout } = useAuth();
+  const { user, loading, error, logout } = useAuth();
   const { pathname } = useLocation();
-  const [pending, setPending] = useState(0);
-  useEffect(() => { getPOs().then((p) => setPending(p.filter((x) => x.status === "draft").length)); }, [pathname]);
   if (loading) return <p className="p-8 text-ink/60">Memuat…</p>;
   if (!user) return <Navigate to="/login" replace />;
-  const current = NAV.find((n) => n.to === pathname);
-  if (current && !current.roles.includes(user.role)) return <Navigate to="/" replace />;
+  const current = NAV.find((n) => n.to === (pathname.toLowerCase().replace(/\/+$/, "") || "/"));
+  if (!current || !current.roles.includes(user.role)) return <Navigate to="/" replace />;
   const link = (n: (typeof NAV)[number]) => (
     <NavLink key={n.to} to={n.to} end className={({ isActive }) => `flex items-center justify-between whitespace-nowrap rounded-lg px-3 py-2 text-sm ${isActive ? "bg-teal font-semibold text-white" : "text-white/70 hover:bg-white/8 hover:text-white"}`}>
       {n.label}
-      {n.to === "/persetujuan" && pending > 0 && <span className="ml-2 rounded-full bg-signal px-1.5 text-xs font-bold text-ink">{pending}</span>}
       {n.to === "/asisten" && <span className="ml-2 rounded bg-white/15 px-1.5 text-[10px] font-semibold">Agen</span>}
     </NavLink>
   );
@@ -60,12 +58,6 @@ export default function Layout() {
           <p className="mt-4 hidden px-3 text-xs text-white/40 md:block">Segera hadir</p>
           {items.filter((n) => !n.ready).map(link)}
         </nav>
-        <div className={`mt-4 hidden rounded-lg bg-white/8 p-3 ${demo ? "md:block" : ""}`}>
-          <p className="text-xs text-white/60">Mode demo: ganti peran</p>
-          <div className="mt-2 grid grid-cols-3 gap-1">
-            {(["Owner", "Admin", "Staf"] as Role[]).map((r) => <button key={r} onClick={() => setRole(r)} className={`rounded-md py-1 text-xs font-semibold ${user.role === r ? "bg-teal text-white" : "bg-ink/60 text-white/70"}`}>{r}</button>)}
-          </div>
-        </div>
         <div className="flex shrink-0 items-center gap-3 md:mt-auto md:border-t md:border-white/15 md:pt-3">
           <div className="grid size-9 place-items-center rounded-full bg-signal text-sm font-bold text-ink">{user.name.slice(0, 2).toUpperCase()}</div>
           <div className="text-sm leading-tight"><div className="font-semibold">{user.name}</div><div className="text-xs text-white/60">{ROLE_LABEL[user.role]}</div></div>
@@ -79,8 +71,8 @@ export default function Layout() {
           <span className="rounded-full bg-teal/12 px-3 py-1 text-xs font-semibold text-teal">Toko buka</span>
           <span className="text-sm text-ink/60">{new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "short", year: "numeric" })}</span>
         </header>
-        <main className="max-w-6xl p-5 md:p-8"><Outlet /></main>
-        <BiometricPrompt />
+        <main className="max-w-6xl p-5 md:p-8">{error && <p role="alert">{error}</p>}{["/", "/asisten", "/persetujuan", "/persediaan"].includes(current.to) && <p className="mb-4 rounded-lg bg-signal/20 p-3 text-sm">Pratinjau dengan data contoh. Tindakan di modul ini hanya simulasi.</p>}<Outlet /></main>
+        {supportsPasskeys && <BiometricPrompt />}
       </div>
     </div>
   );

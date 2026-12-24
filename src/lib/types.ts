@@ -1,5 +1,5 @@
 export type Role = "Owner" | "Admin" | "Staf";
-export interface User { name: string; role: Role }
+export interface User { id: string; name: string; role: Role }
 export interface Product {
   id: string; sku: string; name: string; category: string; unit: string; supplier: string;
   buyPrice: number; minStock: number; stock: number; nearestExpiry?: string;
