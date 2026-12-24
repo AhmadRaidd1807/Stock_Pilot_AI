@@ -18,12 +18,12 @@ const httpErrors: Record<number, string> = {
   503: "Layanan backend atau Supabase sementara tidak tersedia.",
 };
 
-export async function accountRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function accountRequest<T>(path: string, options: RequestInit = {}, timeoutMs = 15000): Promise<T> {
   const session = await supabase?.auth.getSession();
   if (!session?.data.session) throw new Error("Sesi berakhir. Masuk kembali.");
   const base = import.meta.env.VITE_API_URL?.trim().replace(/\/$/, "");
   if (!base) throw new Error("VITE_API_URL belum diatur.");
-  const timeout = AbortSignal.timeout(15000);
+  const timeout = AbortSignal.timeout(timeoutMs);
   let response: Response;
   let result: unknown;
   try {
@@ -45,7 +45,7 @@ export async function accountRequest<T>(path: string, options: RequestInit = {})
   if (!response.ok) {
     const detail = result && typeof result === "object" && "detail" in result ? result.detail : null;
     // The API provides actionable domain errors for conflicts, validation and availability.
-    const domainError = [403, 409, 422, 503].includes(response.status) && typeof detail === "string";
+    const domainError = [403, 409, 422, 502, 503].includes(response.status) && typeof detail === "string";
     throw new Error("HTTP " + response.status + " — " +
       (domainError ? detail : httpErrors[response.status] || "Permintaan API gagal."));
   }

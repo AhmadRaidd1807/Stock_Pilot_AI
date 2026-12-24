@@ -1,37 +1,87 @@
-import { useEffect, useState } from "react";
-import { decidePO, getPOs } from "../lib/api";
-import { rupiah } from "../lib/format";
-import { useAuth } from "../lib/auth";
-import { PO } from "../lib/types";
+import { useCallback, useEffect, useState } from "react";
 import { Badge, Card } from "../components/ui";
+import { accountRequest } from "../lib/accounts";
+import { useAuth } from "../lib/auth";
+import { rupiah } from "../lib/format";
+
+interface PurchaseOrder {
+  id: string; code: string; status: "draft" | "approved" | "rejected"; reason: string | null; created_by_ai: boolean; created_at: string;
+  needs_review: boolean; review_note: string | null; decision_note: string | null;
+  suppliers: { name: string } | null;
+  purchase_order_items: { id: string; qty: number; unit_cost: number; products: { name: string; unit: string } | null }[];
+}
 const TABS = [["draft", "Menunggu"], ["approved", "Disetujui"], ["rejected", "Ditolak"]] as const;
+
 export default function Approval() {
   const { user } = useAuth();
-  const [pos, setPos] = useState<PO[]>([]); const [tab, setTab] = useState<PO["status"]>("draft"); const [open, setOpen] = useState<string | null>(null);
-  useEffect(() => { getPOs().then(setPos); }, []);
+  const [orders, setOrders] = useState<PurchaseOrder[]>([]);
+  const [tab, setTab] = useState<PurchaseOrder["status"]>("draft");
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
   const isOwner = user?.role === "Owner";
-  const list = pos.filter((p) => p.status === tab);
-  return (
-    <div className="space-y-5">
-      <div><h1 className="text-2xl font-extrabold">Persetujuan PO</h1><p className="text-ink/60">{isOwner ? "Tinjau draft yang disiapkan AI sebelum dikirim ke supplier." : "Hanya Owner yang dapat menyetujui atau menolak PO."}</p></div>
-      <div className="flex gap-2">{TABS.map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={`rounded-full px-4 py-1.5 text-sm font-semibold ${tab === k ? "bg-ink text-white" : "border border-line bg-white"}`}>{l} ({pos.filter((p) => p.status === k).length})</button>)}</div>
-      {list.length === 0 && <p className="text-ink/60">Tidak ada PO pada tab ini.</p>}
-      <div className="grid gap-4 md:grid-cols-2">
-        {list.map((p) => { const total = p.items.reduce((s, i) => s + i.qty * i.unitCost, 0); const o = open === p.id; return (
-          <Card key={p.id}>
-            <div className="flex items-start justify-between"><div><h2 className="font-bold">{p.id}</h2><p className="text-sm text-ink/60">{p.supplier}</p></div><Badge tone={p.status === "draft" ? "warn" : p.status === "approved" ? "ok" : "mute"}>{p.status === "draft" ? "Menunggu" : p.status === "approved" ? "Disetujui" : "Ditolak"}</Badge></div>
-            <div className="mt-3 grid grid-cols-2 text-sm"><div><div className="text-ink/55">Jumlah item</div><b>{p.items.length} SKU</b></div><div><div className="text-ink/55">Estimasi biaya</div><b>{rupiah(total)}</b></div></div>
-            <p className="mt-2 text-xs text-ink/50">{p.createdBy} · {p.createdAt}</p>
-            <button onClick={() => setOpen(o ? null : p.id)} className="mt-3 text-sm font-semibold text-teal">{o ? "Tutup detail" : "Tinjau detail"}</button>
-            {o && <div className="mt-3 border-t border-line pt-3 text-sm">
-              <ul>{p.items.map((i) => <li key={i.name} className="flex justify-between py-1"><span>{i.name} × {i.qty}</span><span>{rupiah(i.qty * i.unitCost)}</span></li>)}</ul>
-              <p className="mt-2 border-l-2 border-signal pl-3"><b>Alasan AI:</b> {p.reason}</p>
-              {isOwner && p.status === "draft" && <div className="mt-4 flex gap-2">
-                <button onClick={() => decidePO(p.id, "approved").then(setPos)} className="rounded-lg bg-teal px-4 py-2 font-semibold text-white">Setujui</button>
-                <button onClick={() => decidePO(p.id, "rejected").then(setPos)} className="rounded-lg border border-alert px-4 py-2 font-semibold text-alert">Tolak</button></div>}
-            </div>}
-          </Card>); })}
-      </div>
-    </div>
-  );
+
+  const load = useCallback(async () => {
+    try { setOrders(await accountRequest<PurchaseOrder[]>("/purchase-orders")); }
+    catch (e) { setMessage(e instanceof Error ? e.message : "Daftar PO gagal dimuat."); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  async function act(order: PurchaseOrder, action: "approve" | "reject" | "refresh", total: number) {
+    const note = (notes[order.id] ?? "").trim();
+    if (action === "reject" && !note) return setMessage(`${order.code}: tulis alasan penolakan dulu.`);
+    setBusy(order.id);
+    setMessage("");
+    try {
+      if (action === "refresh") {
+        await accountRequest(`/purchase-orders/${order.id}/refresh`, { method: "POST" });
+        setMessage(`${order.code} diperbarui. Periksa lagi sebelum menyetujui.`);
+      } else {
+        const { outcome } = await accountRequest<{ outcome: string }>(`/purchase-orders/${order.id}/decision`,
+          { method: "POST", body: JSON.stringify({ decision: action, note, expected_total: total }) });
+        setMessage(outcome === "needs_review" ? `${order.code} belum disetujui karena datanya berubah.`
+          : `${order.code} ${outcome === "approved" ? "disetujui" : "ditolak"}.`);
+      }
+    } catch (e) { setMessage(e instanceof Error ? e.message : "Keputusan gagal disimpan."); }
+    finally { await load(); setBusy(""); }
+  }
+
+  const list = orders.filter(o => o.status === tab);
+  return <div className="max-w-3xl space-y-5">
+    <div><h1 className="text-2xl font-extrabold">Persetujuan PO</h1><p className="text-ink/60">{isOwner ? "Periksa isi draft, lalu setujui atau tolak." : "Hanya Owner yang dapat menyetujui atau menolak."}</p></div>
+    <div className="flex flex-wrap gap-2">{TABS.map(([key, label]) => <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}
+      className={`rounded-full px-4 py-2 text-sm font-semibold ${tab === key ? "bg-ink text-white" : "border border-line bg-white"}`}>{label} ({orders.filter(o => o.status === key).length})</button>)}</div>
+    {message && <p role="status" className="rounded-lg bg-signal/20 p-3 text-sm">{message}</p>}
+    {loading ? <p role="status">Memuat PO…</p> : !list.length ? <Card><p>Tidak ada PO di bagian ini.</p></Card> : list.map(order => {
+      const total = order.purchase_order_items.reduce((sum, i) => sum + i.qty * Number(i.unit_cost), 0);
+      return <Card key={order.id}>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div><h2 className="font-bold">{order.suppliers?.name ?? "Tanpa supplier"}</h2>
+            <p className="text-sm text-ink/55">{order.code} · {new Date(order.created_at).toLocaleDateString("id-ID", { day: "numeric", month: "long" })}{order.created_by_ai ? " · disusun AI" : ""}</p></div>
+          {order.needs_review && order.status === "draft" ? <Badge tone="bad">Perlu ditinjau ulang</Badge>
+            : <Badge tone={order.status === "draft" ? "warn" : order.status === "approved" ? "ok" : "mute"}>{TABS.find(t => t[0] === order.status)![1]}</Badge>}
+        </div>
+        <ul className="mt-3 divide-y divide-line border-y border-line text-sm">{order.purchase_order_items.map(item => <li key={item.id} className="flex justify-between gap-3 py-2">
+          <span className="min-w-0">{item.products?.name}<span className="block text-ink/55">{item.qty} {item.products?.unit} × {rupiah(Number(item.unit_cost))}</span></span>
+          <span className="shrink-0 tabular-nums">{rupiah(item.qty * Number(item.unit_cost))}</span></li>)}</ul>
+        <p className="mt-2 flex justify-between font-bold"><span>Total</span><span>{rupiah(total)}</span></p>
+        {order.reason && <details className="mt-3 text-sm"><summary className="cursor-pointer font-semibold text-teal">Alasan pemesanan</summary>
+          <ul className="mt-2 space-y-1">{order.reason.split("; ").map((line, i) => <li key={i}>{line}</li>)}</ul></details>}
+        {order.needs_review && order.status === "draft" && <p className="mt-3 text-sm text-alert">Data berubah: {order.review_note}</p>}
+        {order.decision_note && <p className="mt-3 text-sm text-ink/70">Catatan Owner: {order.decision_note}</p>}
+        {isOwner && order.status === "draft" && <div className="mt-4 space-y-2">
+          <input value={notes[order.id] ?? ""} maxLength={500} onChange={e => setNotes({ ...notes, [order.id]: e.target.value })}
+            aria-label={`Catatan untuk ${order.code}`} placeholder="Catatan (wajib kalau ditolak)" className="w-full rounded-lg border border-line bg-paper px-3 py-2.5 text-base" />
+          <div className="flex gap-2">
+            {order.needs_review
+              ? <button disabled={!!busy} onClick={() => act(order, "refresh", total)} className="flex-1 rounded-lg bg-ink py-2.5 font-semibold text-white disabled:opacity-40">Pakai data terbaru</button>
+              : <button disabled={!!busy} onClick={() => act(order, "approve", total)} className="flex-1 rounded-lg bg-teal py-2.5 font-semibold text-white disabled:opacity-40">{busy === order.id ? "Menyimpan…" : "Setujui"}</button>}
+            <button disabled={!!busy} onClick={() => act(order, "reject", total)} className="rounded-lg border border-alert px-5 py-2.5 font-semibold text-alert disabled:opacity-40">Tolak</button>
+          </div>
+        </div>}
+      </Card>;
+    })}
+  </div>;
 }

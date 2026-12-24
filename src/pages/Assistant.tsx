@@ -1,42 +1,92 @@
-import { useState } from "react";
-import { askAgent } from "../lib/api";
-import { AgentReply } from "../lib/types";
-import { Card, CardTitle } from "../components/ui";
-const HINTS = ["Periksa produk yang berisiko habis", "Buat draft pengadaan untuk barang yang stoknya rendah", "Bandingkan supplier minyak goreng"];
-interface Msg { q: string; r?: AgentReply }
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { Badge, Card, CardTitle } from "../components/ui";
+import { accountRequest } from "../lib/accounts";
+
+interface Run {
+  id: string; instruction: string; mode: "llm" | "simulasi"; created_at: string; answer: string | null;
+  status: "running" | "waiting_approval" | "completed" | "failed";
+  plan: string[]; steps: { tool: string; summary: string; ok: boolean }[];
+}
+const STATUS = {
+  running: { label: "Berjalan", tone: "mute" }, waiting_approval: { label: "Menunggu persetujuan", tone: "warn" },
+  completed: { label: "Selesai", tone: "ok" }, failed: { label: "Gagal", tone: "bad" },
+} as const;
+const TOOL_LABEL: Record<string, string> = {
+  get_inventory_status: "Membaca stok", get_sales_history: "Membaca penjualan",
+  calculate_reorder_recommendation: "Menghitung kebutuhan", create_purchase_order_draft: "Membuat draft PO",
+};
+const HINTS = ["Periksa barang yang berisiko habis dalam 7 hari", "Buat draft pengadaan untuk barang yang stoknya rendah"];
+
 export default function Assistant() {
-  const [msgs, setMsgs] = useState<Msg[]>([]); const [text, setText] = useState(""); const [busy, setBusy] = useState(false);
-  const last = [...msgs].reverse().find((m) => m.r)?.r;
-  async function send(q: string) {
-    if (!q.trim() || busy) return;
-    setText(""); setBusy(true); setMsgs((m) => [...m, { q }]);
-    const r = await askAgent(q);
-    setMsgs((m) => m.map((x, i) => (i === m.length - 1 ? { ...x, r } : x))); setBusy(false);
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [selected, setSelected] = useState("");
+  const [mode, setMode] = useState<string | null>("llm");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const data = await accountRequest<{ mode: string | null; runs: Run[] }>("/agent/runs");
+      setMode(data.mode);
+      setRuns(data.runs);
+    } catch (e) { setError(e instanceof Error ? e.message : "Riwayat tugas gagal dimuat."); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  async function send(instruction: string) {
+    if (instruction.trim().length < 3 || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const run = await accountRequest<Run>("/agent/runs", { method: "POST", body: JSON.stringify({ instruction }) }, 180000);
+      setText("");
+      setRuns(list => [run, ...list]);
+      setSelected(run.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Tugas gagal dijalankan.");
+      await load();
+    } finally { setBusy(false); }
   }
-  return (
-    <div className="space-y-5">
-      <div><h1 className="text-2xl font-extrabold">Asisten AI</h1><p className="text-ink/60">Beri instruksi dengan bahasa sehari-hari. Mode demo: jawaban contoh, belum terhubung ke FastAPI dan OpenAI.</p></div>
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="flex min-h-[28rem] flex-col lg:col-span-2">
-          <div className="flex-1 space-y-5">
-            <p className="max-w-[90%] rounded-xl bg-paper p-3 text-sm">Halo! Saya StockPilot AI. Beri saya instruksi, dan saya akan memeriksa stok, menganalisis kebutuhan, atau menyiapkan draft PO. Keputusan akhir tetap di tangan Owner.</p>
-            {msgs.map((m, i) => (<div key={i}>
-              <p className="ml-auto w-fit max-w-[85%] rounded-xl bg-ink px-3 py-2 text-sm text-white">{m.q}</p>
-              <p className="mt-2 max-w-[90%] rounded-xl bg-paper p-3 text-sm">{m.r ? m.r.answer : "Agen sedang bekerja…"}</p></div>))}
-            {msgs.length === 0 && <div className="flex flex-wrap gap-2">{HINTS.map((h) => <button key={h} onClick={() => send(h)} className="rounded-full border border-line px-3 py-1.5 text-sm hover:border-teal">{h}</button>)}</div>}
-          </div>
-          <form onSubmit={(e) => { e.preventDefault(); send(text); }} className="mt-5 flex gap-2">
-            <input value={text} onChange={(e) => setText(e.target.value)} aria-label="Instruksi untuk AI" placeholder="Tulis instruksi untuk StockPilot AI" className="flex-1 rounded-lg border border-line bg-paper px-3 py-2 text-sm" />
-            <button disabled={busy} className="rounded-lg bg-teal px-4 py-2 font-semibold text-white disabled:opacity-50">Kirim</button>
-          </form>
-        </Card>
-        <div className="space-y-4">
-          <Card><CardTitle title="Rencana kerja agen" />
-            {last ? <ol className="list-decimal space-y-1 pl-5 text-sm">{last.plan.map((s) => <li key={s}>{s}</li>)}</ol> : <p className="text-sm text-ink/55">Rencana muncul setelah Anda memberi instruksi.</p>}</Card>
-          <section className="rounded-xl bg-ink p-5 text-white"><h2 className="font-bold">Log eksekusi tool</h2>
-            {last ? <ul className="mt-3 space-y-1 font-mono text-xs text-signal">{last.tools.map((t) => <li key={t}>{t}</li>)}</ul> : <p className="mt-2 text-sm text-white/55">Belum ada tool yang dijalankan.</p>}</section>
+  function submit(event: FormEvent) { event.preventDefault(); void send(text); }
+  const run = runs.find(r => r.id === selected) ?? runs[0];
+
+  return <div className="max-w-5xl space-y-5">
+    <div><h1 className="text-2xl font-extrabold">Asisten AI</h1><p className="text-ink/60">Beri tugas soal stok. Pesanan hanya jadi kalau Owner menyetujui.</p></div>
+    {mode === "simulasi" && <p className="rounded-lg bg-signal/20 p-3 text-sm">Mode simulasi: model AI tidak dipakai. Data dan draft PO tetap asli.</p>}
+    {mode === null && <p className="rounded-lg bg-signal/20 p-3 text-sm">Agen belum dikonfigurasi. Isi LLM_API_KEY dan LLM_MODEL di backend.</p>}
+    <Card>
+      <form onSubmit={submit} className="space-y-3">
+        <label htmlFor="task" className="block text-sm font-bold">Instruksi</label>
+        <textarea id="task" rows={3} maxLength={1000} value={text} onChange={e => setText(e.target.value)}
+          placeholder="Contoh: siapkan pesanan untuk barang yang akan habis minggu ini" className="w-full rounded-lg border border-line bg-paper p-3 text-base" />
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          {HINTS.map(hint => <button type="button" key={hint} disabled={busy} onClick={() => setText(hint)}
+            className="rounded-lg border border-line px-3 py-2 text-left text-sm hover:border-teal">{hint}</button>)}
+          <button disabled={busy || !mode || text.trim().length < 3} className="rounded-lg bg-teal px-5 py-2.5 font-semibold text-white disabled:opacity-40 sm:ml-auto">{busy ? "Agen bekerja…" : "Jalankan"}</button>
         </div>
-      </div>
-    </div>
-  );
+      </form>
+      {error && <p role="alert" className="mt-3 text-sm text-alert">{error}</p>}
+    </Card>
+    {run && <div className="grid items-start gap-4 lg:grid-cols-3">
+      <Card className="min-w-0 lg:col-span-2">
+        <CardTitle title="Hasil" hint={run.instruction} right={<Badge tone={STATUS[run.status].tone}>{STATUS[run.status].label}</Badge>} />
+        <p className="whitespace-pre-wrap text-sm leading-relaxed">{run.answer || "Belum ada jawaban."}</p>
+        {run.status === "waiting_approval" && <Link to="/persetujuan" className="mt-4 inline-block rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white">Tinjau draft PO</Link>}
+        {run.plan.length > 0 && <><h3 className="mt-5 text-sm font-bold">Rencana</h3><ol className="mt-1 list-decimal pl-5 text-sm">{run.plan.map((step, i) => <li key={i}>{step}</li>)}</ol></>}
+        {run.steps.length > 0 && <><h3 className="mt-5 text-sm font-bold">Yang dijalankan</h3>
+          <ul className="mt-1 divide-y divide-line text-sm">{run.steps.map((step, i) => <li key={i} className="py-2">
+            <span className={step.ok ? "font-semibold" : "font-semibold text-alert"}>{TOOL_LABEL[step.tool] ?? step.tool}{step.ok ? "" : " (gagal)"}</span>
+            <p className="break-words text-ink/60">{step.summary}</p></li>)}</ul></>}
+      </Card>
+      <Card className="min-w-0"><CardTitle title="Tugas terakhir" />
+        <ul className="space-y-1">{runs.map(r => <li key={r.id}>
+          <button onClick={() => setSelected(r.id)} aria-pressed={r.id === run.id} className={`w-full rounded-lg px-3 py-2 text-left text-sm ${r.id === run.id ? "bg-paper font-semibold" : "hover:bg-paper"}`}>
+            <span className="line-clamp-2">{r.instruction}</span>
+            <span className="text-xs text-ink/50">{new Date(r.created_at).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
+          </button></li>)}</ul>
+      </Card>
+    </div>}
+  </div>;
 }
