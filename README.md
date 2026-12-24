@@ -60,3 +60,7 @@ select actor_id, actor_label, entity, result, created_at
 from public.audit_logs where action = 'STAFF_ACCOUNT_CREATED'
 order by created_at desc, id desc limit 25;
 ```
+
+### Jika Daftar akun gagal memuat saat development
+
+Jalankan FastAPI dan Vite dalam dua terminal dari root project. Login memakai Supabase langsung, sedangkan Daftar akun dan Audit Log membutuhkan proses FastAPI. Untuk mengecek proses tersebut, buka http://localhost:8000/api/v1/health. Jika koneksi ditolak, jalankan `backend\.venv\Scripts\python -m uvicorn backend.main:app --reload --port 8000`, tunggu startup selesai, lalu klik **Muat ulang**. Jika health merespons tetapi browser memblokir request, cocokkan origin Vite dengan FRONTEND_ORIGIN. Konfigurasi development port 5173 mengizinkan localhost dan 127.0.0.1. Untuk port atau domain lain, atur origin yang persis dan restart FastAPI.

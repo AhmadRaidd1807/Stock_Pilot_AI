@@ -43,7 +43,10 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="StockPilot AI", version="1.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=[os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")],
+frontend_origin = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173").strip().rstrip("/")
+local_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+allowed_origins = local_origins if frontend_origin in local_origins else [frontend_origin]
+app.add_middleware(CORSMiddleware, allow_origins=allowed_origins,
                    allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
 

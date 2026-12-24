@@ -99,6 +99,10 @@ class AccountsTest(unittest.TestCase):
                    "Access-Control-Request-Headers": "Authorization"}
         preflight = self.client.options("/api/v1/users", headers=headers)
         self.assertEqual(preflight.headers["access-control-allow-origin"], headers["Origin"])
+        headers["Origin"] = "http://127.0.0.1:5173"
+        headers["Access-Control-Request-Method"] = "POST"
+        self.assertEqual(self.client.options("/api/v1/users", headers=headers).headers["access-control-allow-origin"],
+                         headers["Origin"])
         headers["Origin"] = "https://unrelated.invalid"
         self.assertNotIn("access-control-allow-origin", self.client.options("/api/v1/users", headers=headers).headers)
 
