@@ -69,7 +69,14 @@ export default function Layout() {
         <div className="flex shrink-0 items-center gap-3 md:mt-auto md:border-t md:border-white/15 md:pt-3">
           <div className="grid size-9 place-items-center rounded-full bg-signal text-sm font-bold text-ink">{user.name.slice(0, 2).toUpperCase()}</div>
           <div className="text-sm leading-tight"><div className="font-semibold">{user.name}</div><div className="text-xs text-white/60">{ROLE_LABEL[user.role]}</div></div>
-          <button onClick={logout} className="ml-auto text-xs text-white/60 underline">Keluar</button>
+          <button onClick={logout} className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-red-700">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="size-4" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" y1="12" x2="9" y2="12" />
+            </svg>
+            Keluar
+          </button>
         </div>
       </aside>
       <div className="min-w-0 flex-1">
