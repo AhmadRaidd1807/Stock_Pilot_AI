@@ -7,6 +7,7 @@ import Inventory from "./pages/Inventory";
 import Audit from "./pages/Audit";
 import Assistant from "./pages/Assistant";
 import Approval from "./pages/Approval";
+import Settings from "./pages/Settings";
 import Placeholder from "./pages/Placeholder";
 export default function App() {
   return (
@@ -20,6 +21,7 @@ export default function App() {
             <Route path="asisten" element={<Assistant />} />
             <Route path="persetujuan" element={<Approval />} />
             <Route path="audit" element={<Audit />} />
+            <Route path="pengaturan" element={<Settings />} />
             {NAV.filter((n) => !n.ready).map((n) => <Route key={n.to} path={n.to} element={<Placeholder title={n.label} />} />)}
           </Route>
         </Routes>

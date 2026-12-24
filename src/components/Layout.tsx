@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { getPOs } from "../lib/api";
 import { Role } from "../lib/types";
@@ -10,12 +10,30 @@ export const NAV = [
   { to: "/asisten", label: "Asisten AI", roles: OA, ready: true },
   { to: "/persetujuan", label: "Persetujuan PO", roles: OA, ready: true },
   { to: "/audit", label: "Audit Log", roles: OA, ready: true },
+  { to: "/pengaturan", label: "Pengaturan", roles: ALL, ready: true },
   { to: "/penjualan", label: "Penjualan", roles: ALL, ready: false },
   { to: "/supplier", label: "Supplier", roles: OA, ready: false },
   { to: "/jadwal", label: "Jadwal Otomatis", roles: OA, ready: false },
   { to: "/laporan", label: "Laporan", roles: ALL, ready: false },
 ];
 const ROLE_LABEL: Record<Role, string> = { Owner: "Pemilik Toko", Admin: "Admin Toko", Staf: "Staf Toko" };
+// Ditanyakan sekali per perangkat setelah login
+function BiometricPrompt() {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(() => { try { return !localStorage.getItem("bio-asked"); } catch { return false; } });
+  if (!open) return null;
+  const close = () => { try { localStorage.setItem("bio-asked", "1"); } catch { /* abaikan */ } setOpen(false); };
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-6">
+      <div role="dialog" aria-modal="true" aria-labelledby="bio" className="w-full max-w-sm rounded-2xl bg-white p-6 text-center">
+        <h2 id="bio" className="text-xl font-extrabold">Aktifkan biometrik?</h2>
+        <p className="mt-2 text-sm text-ink/70">Lain kali Anda bisa masuk pakai sidik jari, tanpa mengetik password.</p>
+        <button onClick={() => { close(); navigate("/pengaturan"); }} className="mt-5 w-full rounded-lg bg-teal py-2.5 font-semibold text-white">Atur sekarang</button>
+        <button onClick={close} className="mt-2 w-full py-2 text-sm font-semibold text-ink/60">Nanti saja</button>
+      </div>
+    </div>
+  );
+}
 export default function Layout() {
   const { user, loading, demo, setRole, logout } = useAuth();
   const { pathname } = useLocation();
@@ -62,6 +80,7 @@ export default function Layout() {
           <span className="text-sm text-ink/60">{new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "short", year: "numeric" })}</span>
         </header>
         <main className="max-w-6xl p-5 md:p-8"><Outlet /></main>
+        <BiometricPrompt />
       </div>
     </div>
   );
