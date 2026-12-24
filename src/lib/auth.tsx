@@ -1,45 +1,90 @@
 import { createContext, ReactNode, useContext, useEffect, useState } from "react";
-import { demoMode, supabase } from "./supabase";
+import { supabase } from "./supabase";
 import { Role, User } from "./types";
-interface Ctx {
-  user: User | null; loading: boolean; demo: boolean;
-  login: (name: string, role: Role) => void;
-  signIn: (email: string, password: string, expected: Role) => Promise<string | null>;
-  setRole: (r: Role) => void; logout: () => void;
+
+interface Context {
+  user: User | null;
+  loading: boolean;
+  error: string;
+  signIn: (email: string, password: string) => Promise<string | null>;
+  logout: () => Promise<void>;
 }
-const AuthCtx = createContext<Ctx>(null!);
+const AuthCtx = createContext<Context>(null!);
 export const useAuth = () => useContext(AuthCtx);
-const ROLE: Record<string, Role> = { owner: "Owner", admin: "Admin", staf: "Staf" };
-async function loadUser(id: string, email?: string): Promise<User | null> {
-  const { data } = await supabase!.from("profiles").select("full_name, role").eq("id", id).single();
-  return data ? { name: data.full_name || email || "Pengguna", role: ROLE[data.role] ?? "Staf" } : null;
+const roles = new Map<string, Role>([["owner", "Owner"], ["admin", "Admin"], ["staf", "Staf"]]);
+
+function loginError(error: { code?: string; message: string; status?: number }) {
+  if (/invalid api key|invalid_api_key/i.test(error.message + " " + error.code)) return "Konfigurasi koneksi Supabase tidak valid. Periksa kecocokan URL dan key.";
+  if (error.code === "email_not_confirmed") return "Email belum dikonfirmasi.";
+  if (error.code === "invalid_credentials" || /invalid login credentials/i.test(error.message)) return "Email atau password salah.";
+  if (error.status === 429) return "Terlalu banyak percobaan. Coba lagi nanti.";
+  if (!error.status || error.status >= 500) return "Tidak dapat menghubungi layanan login. Coba lagi.";
+  return "Supabase menolak permintaan login. Periksa status akun.";
 }
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(!demoMode);
+  const [loading, setLoading] = useState(Boolean(supabase));
+  const [error, setError] = useState("");
   useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(async ({ data }) => {
-      const s = data.session;
-      setUser(s ? await loadUser(s.user.id, s.user.email ?? undefined) : null);
+    const client = supabase;
+    if (!client) return;
+    let version = 0;
+    const restoreTimer = window.setTimeout(() => {
       setLoading(false);
+      setError("Pemeriksaan sesi belum selesai. Coba masuk kembali.");
+    }, 20000);
+    const { data } = client.auth.onAuthStateChange((_event, session) => {
+      const request = ++version;
+      clearTimeout(restoreTimer);
+      if (!session) {
+        setUser(null);
+        setLoading(false);
+        return;
+      }
+      if (_event === "SIGNED_IN" || _event === "INITIAL_SESSION") setLoading(true);
+      // Run after the auth callback releases the SDK session lock.
+      setTimeout(async () => {
+        if (request !== version) return;
+        try {
+          const result = await client.from("profiles").select("full_name,role").eq("id", session.user.id).maybeSingle();
+          if (request !== version) return;
+          const role = roles.get(result.data?.role);
+          if (result.error || !result.data || !role) {
+            setUser(null);
+            setError(result.status === 401 ? "Sesi telah berakhir. Masuk kembali." :
+              result.error ? "Gagal membaca profil. Periksa koneksi dan izin akses." :
+              !result.data ? "Profil pengguna tidak ditemukan. Hubungi Admin." : "Role pengguna tidak dikenali. Hubungi Admin.");
+            return;
+          }
+          setUser({ id: session.user.id, name: result.data.full_name || session.user.email || "Pengguna", role });
+          setError("");
+        } catch {
+          if (request !== version) return;
+          setUser(null);
+          setError("Profil gagal diverifikasi. Periksa koneksi atau hubungi Admin, lalu masuk kembali.");
+        } finally {
+          if (request === version) setLoading(false);
+        }
+      }, 0);
+      setUser(previous => previous?.id === session.user.id ? previous : null);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((event) => { if (event === "SIGNED_OUT") setUser(null); });
-    return () => sub.subscription.unsubscribe();
+    return () => { clearTimeout(restoreTimer); version++; data.subscription.unsubscribe(); };
   }, []);
-  const signIn = async (email: string, password: string, expected: Role) => {
-    if (!supabase) return "Supabase belum dikonfigurasi.";
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) return "Email atau password salah.";
-    const u = await loadUser(data.user.id, data.user.email ?? undefined);
-    if (!u) return "Profil pengguna tidak ditemukan. Hubungi Owner.";
-    if (u.role !== expected) { await supabase.auth.signOut(); return `Akun ini terdaftar sebagai ${u.role}, bukan ${expected}.`; }
-    setUser(u); return null;
-  };
-  const logout = async () => { if (supabase) await supabase.auth.signOut(); setUser(null); };
-  return (
-    <AuthCtx.Provider value={{ user, loading, demo: demoMode, signIn, logout,
-      login: (name, role) => setUser({ name, role }),
-      setRole: (role) => setUser((u) => (u ? { ...u, role } : u)) }}>{children}</AuthCtx.Provider>
-  );
+  async function signIn(email: string, password: string) {
+    if (!supabase) return "Konfigurasi Supabase belum lengkap.";
+    setError("");
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      return error ? loginError(error) : null;
+    } catch { return "Layanan login tidak dapat dihubungi."; }
+  }
+  async function logout() {
+    try {
+      const result = await supabase?.auth.signOut({ scope: "local" });
+      if (result?.error) throw result.error;
+      setUser(null);
+    } catch { setError("Gagal keluar. Periksa koneksi lalu coba lagi."); }
+  }
+  return <AuthCtx.Provider value={{ user, loading, error, signIn, logout }}>{children}</AuthCtx.Provider>;
 }

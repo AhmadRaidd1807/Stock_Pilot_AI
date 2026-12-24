@@ -1,6 +1,7 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./lib/auth";
 import Layout, { NAV } from "./components/Layout";
+import Accounts from "./pages/Accounts";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import Inventory from "./pages/Inventory";
@@ -21,6 +22,7 @@ export default function App() {
             <Route path="asisten" element={<Assistant />} />
             <Route path="persetujuan" element={<Approval />} />
             <Route path="audit" element={<Audit />} />
+            <Route path="akun" element={<Accounts />} />
             <Route path="pengaturan" element={<Settings />} />
             {NAV.filter((n) => !n.ready).map((n) => <Route key={n.to} path={n.to} element={<Placeholder title={n.label} />} />)}
           </Route>
