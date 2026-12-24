@@ -14,7 +14,10 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints
 
-from backend import agent
+try:
+    from backend import agent
+except ImportError:  # Saat di-build sebagai service Vercel dengan root "backend"
+    import agent
 
 load_dotenv(Path(__file__).with_name(".env.local"))
 Role = Literal["owner", "admin", "staf"]
