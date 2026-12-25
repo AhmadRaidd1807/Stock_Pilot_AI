@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Card } from "../components/ui";
+import { Badge, Card, Skeleton, ButtonSpinner } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 import { rupiah } from "../lib/format";
@@ -49,12 +49,12 @@ export default function Approval() {
   }
 
   const list = orders.filter(o => o.status === tab);
-  return <div className="max-w-3xl space-y-5">
+  return <div className="space-y-5">
     <div><h1 className="text-2xl font-extrabold">Persetujuan PO</h1><p className="text-ink/60">{isOwner ? "Periksa isi draft, lalu setujui atau tolak." : "Hanya Owner yang dapat menyetujui atau menolak."}</p></div>
     <div className="flex flex-wrap gap-2">{TABS.map(([key, label]) => <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}
       className={`rounded-full px-4 py-2 text-sm font-semibold ${tab === key ? "bg-ink text-white" : "border border-line bg-white"}`}>{label} ({orders.filter(o => o.status === key).length})</button>)}</div>
     {message && <p role="status" className="rounded-lg bg-signal/20 p-3 text-sm">{message}</p>}
-    {loading ? <p role="status">Memuat PO…</p> : !list.length ? <Card><p>Tidak ada PO di bagian ini.</p></Card> : list.map(order => {
+    {loading ? <Skeleton variant="list" /> : !list.length ? <Card><p>Tidak ada PO di bagian ini.</p></Card> : <div className="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">{list.map(order => {
       const total = order.purchase_order_items.reduce((sum, i) => sum + i.qty * Number(i.unit_cost), 0);
       return <Card key={order.id}>
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -77,11 +77,11 @@ export default function Approval() {
           <div className="flex gap-2">
             {order.needs_review
               ? <button disabled={!!busy} onClick={() => act(order, "refresh", total)} className="flex-1 rounded-lg bg-ink py-2.5 font-semibold text-white disabled:opacity-40">Pakai data terbaru</button>
-              : <button disabled={!!busy} onClick={() => act(order, "approve", total)} className="flex-1 rounded-lg bg-teal py-2.5 font-semibold text-white disabled:opacity-40">{busy === order.id ? "Menyimpan…" : "Setujui"}</button>}
+              : <button disabled={!!busy} onClick={() => act(order, "approve", total)} className="flex-1 rounded-lg bg-teal py-2.5 font-semibold text-white disabled:opacity-40">{busy === order.id ? <ButtonSpinner /> : "Setujui"}</button>}
             <button disabled={!!busy} onClick={() => act(order, "reject", total)} className="rounded-lg border border-alert px-5 py-2.5 font-semibold text-alert disabled:opacity-40">Tolak</button>
           </div>
         </div>}
       </Card>;
-    })}
+    })}</div>}
   </div>;
 }

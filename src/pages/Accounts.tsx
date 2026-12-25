@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Card, CardTitle } from "../components/ui";
+import { Card, CardTitle, Skeleton, ButtonSpinner } from "../components/ui";
 import { Account, accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 
@@ -51,7 +51,7 @@ export default function Accounts() {
     } catch (e) { setMessage(e instanceof Error ? e.message : "Gagal memeriksa audit."); }
     finally { setSaving(false); }
   }
-  return <div className="max-w-3xl space-y-5">
+  return <div className="space-y-5">
     <h1 className="text-2xl font-extrabold">Daftar akun</h1>
     {user?.role === "Admin" && <Card>
       <CardTitle title="Buat akun staf" />
@@ -59,18 +59,18 @@ export default function Accounts() {
         <label>Nama lengkap<input name="full_name" required maxLength={120} className={field} /></label>
         <label>Email<input type="email" name="email" required className={field} /></label>
         <label>Password awal (minimal 12 karakter)<input type="password" name="password" autoComplete="new-password" required minLength={12} maxLength={72} className={field} /></label>
-        <button disabled={saving} className={button + " bg-teal text-white"}>{saving ? "Menyimpan…" : "Buat akun staf"}</button>
+        <button disabled={saving} className={button + " bg-teal text-white"}>{saving ? <ButtonSpinner /> : "Buat akun staf"}</button>
       </form>
       {message && <p role="status" className="mt-2">{message}</p>}
     </Card>}
     <Card>
       <CardTitle title="Pengguna toko" right={<button className={button} onClick={() => setRevision(n => n + 1)}>Muat ulang</button>} />
-      {loading ? <p>Memuat akun…</p> : error ? <p role="alert">{error}</p> : <>
-        <table className="w-full text-left text-sm"><thead><tr><th>Nama</th><th>Peran</th><th>Terdaftar</th>{user?.role === "Admin" && <th>Audit</th>}</tr></thead>
+      {loading ? <Skeleton variant="table" /> : error ? <p role="alert">{error}</p> : <>
+        <table className="stack w-full text-left text-sm"><thead><tr><th>Nama</th><th>Peran</th><th>Terdaftar</th>{user?.role === "Admin" && <th>Audit</th>}</tr></thead>
           <tbody>{rows.slice(0, pageSize).map(row => <tr key={row.id} className="border-t border-line">
-            <td className="py-2">{row.full_name || "Tanpa nama"}</td><td className="capitalize">{row.role}</td>
-            <td>{new Date(row.created_at).toLocaleDateString("id-ID")}</td>
-            {user?.role === "Admin" && <td>{row.role === "staf" && <button className={button} disabled={saving}
+            <td data-label="Nama" className="py-2">{row.full_name || "Tanpa nama"}</td><td data-label="Peran" className="capitalize">{row.role}</td>
+            <td data-label="Terdaftar">{new Date(row.created_at).toLocaleDateString("id-ID")}</td>
+            {user?.role === "Admin" && <td data-label="Audit">{row.role === "staf" && <button className={button} disabled={saving}
               onClick={() => reconcile(row.id)}>Periksa audit</button>}</td>}
           </tr>)}</tbody></table>
         {!rows.length && <p>Halaman ini kosong.</p>}

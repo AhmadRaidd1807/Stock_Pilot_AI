@@ -1,4 +1,5 @@
 import os
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -11,23 +12,18 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints
 
-from backend import agent
+if __package__:  # lokal: dijalankan sebagai backend.main
+    from backend import agent
+    from .operations import router as operations_router
+    from .security import Caller, Headers, Profile, PROFILE_FIELDS, checked
+else:  # service Vercel dengan root "backend"
+    import agent
+    from operations import router as operations_router
+    from security import Caller, Headers, Profile, PROFILE_FIELDS, checked
 
 load_dotenv(Path(__file__).with_name(".env.local"))
-Role = Literal["owner", "admin", "staf"]
-PROFILE_FIELDS = "id,full_name,role,created_at"
-
-
-class Profile(BaseModel):
-    id: UUID
-    full_name: str | None
-    role: Role
-    created_at: str
-
-
 class StaffAccount(BaseModel):
     model_config = ConfigDict(extra="forbid")
     full_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -38,7 +34,8 @@ class StaffAccount(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     url = os.environ["SUPABASE_URL"].rstrip("/")
-    if not url.startswith("https://") or not os.getenv("SUPABASE_ANON_KEY"):
+    local_api = re.fullmatch(r"http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}", url)
+    if not (url.startswith("https://") or local_api) or not os.getenv("SUPABASE_ANON_KEY"):
         raise RuntimeError("Periksa konfigurasi Supabase backend.")
     async with httpx.AsyncClient(base_url=url, timeout=12) as client, httpx.AsyncClient(timeout=45) as llm:
         app.state.client = client
@@ -47,11 +44,12 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="StockPilot AI", version="1.0", lifespan=lifespan)
+app.include_router(operations_router)
 frontend_origin = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173").strip().rstrip("/")
-local_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+local_origins = [f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (5173, 5174)]
 allowed_origins = local_origins if frontend_origin in local_origins else [frontend_origin]
 app.add_middleware(CORSMiddleware, allow_origins=allowed_origins,
-                   allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+                   allow_methods=["GET", "POST", "PATCH"], allow_headers=["Authorization", "Content-Type"])
 
 
 @app.exception_handler(RequestValidationError)
@@ -59,40 +57,14 @@ async def invalid_input(request, error):
     return JSONResponse({"detail": "Periksa nama, email, password dan parameter permintaan."}, status_code=422)
 
 
+@app.exception_handler(httpx.TimeoutException)
+async def upstream_timeout(request, error):
+    return JSONResponse({"detail": "Batas waktu koneksi ke layanan upstream terlampaui."}, status_code=504)
+
+
 @app.exception_handler(httpx.RequestError)
 async def unavailable(request, error):
     return JSONResponse({"detail": "Koneksi Supabase terputus. Periksa daftar akun sebelum mencoba lagi."}, status_code=503)
-
-
-def checked(response):
-    if response.is_error:
-        raise HTTPException(502, "Supabase gagal memproses permintaan.")
-    return response.json()
-
-
-async def caller_headers(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))]):
-    if not credentials:
-        raise HTTPException(401, "Sesi diperlukan.")
-    return {"apikey": os.environ["SUPABASE_ANON_KEY"], "Authorization": f"Bearer {credentials.credentials}"}
-
-
-Headers = Annotated[dict, Depends(caller_headers)]
-
-
-async def current_profile(request: Request, headers: Headers) -> Profile:
-    client = request.app.state.client
-    identity = await client.get("/auth/v1/user", headers=headers)
-    if identity.status_code in (401, 403):
-        raise HTTPException(401, "Sesi tidak valid.")
-    uid = UUID(checked(identity)["id"])
-    profiles = checked(await client.get("/rest/v1/profiles", headers=headers,
-                                        params={"select": PROFILE_FIELDS, "id": f"eq.{uid}"}))
-    if len(profiles) != 1 or profiles[0]["role"] not in ("owner", "admin", "staf"):
-        raise HTTPException(403, "Profil pengguna tidak tersedia.")
-    return Profile.model_validate(profiles[0])
-
-
-Caller = Annotated[Profile, Depends(current_profile)]
 
 
 @app.get("/")
