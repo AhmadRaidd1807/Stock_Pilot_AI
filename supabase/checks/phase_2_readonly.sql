@@ -1,0 +1,17 @@
+begin transaction read only;
+select table_name,column_name,udt_name,column_default,is_nullable from information_schema.columns where table_schema='public' order by 1,ordinal_position;
+select enumlabel from pg_enum where enumtypid='public.movement_type'::regtype;
+select conrelid::regclass,conname,pg_get_constraintdef(oid) from pg_constraint where connamespace='public'::regnamespace;
+select tablename,indexname,indexdef from pg_indexes where schemaname='public';
+select relname,relrowsecurity from pg_class where relnamespace='public'::regnamespace and relkind='r';
+select * from pg_policies where schemaname='public';
+select * from information_schema.table_privileges where table_schema='public';
+select * from information_schema.column_privileges where table_schema='public';
+select tgrelid::regclass,tgname,tgenabled,pg_get_triggerdef(t.oid),pg_get_functiondef(tgfoid) from pg_trigger t join pg_class c on c.oid=t.tgrelid where c.relnamespace='public'::regnamespace and not tgisinternal;
+select p.id,p.sku,p.stock,sum(b.qty) batch_total from public.products p join public.product_batches b on b.product_id=p.id group by p.id having p.stock<>sum(b.qty);
+select id from public.products where stock<0 or min_stock<0 or buy_price<0;
+select id from public.product_batches where qty<0;
+select m.id from public.stock_movements m left join public.product_batches b on b.id=m.batch_id where (m.batch_id is not null and b.product_id is distinct from m.product_id) or (m.type in ('in','out') and m.qty<=0) or (m.type='adjustment' and (m.qty=0 or nullif(trim(m.reason),'') is null));
+select id from public.sales where qty<=0 or unit_price<0;
+select id from public.suppliers where moq<1 or lead_time_days<0;
+rollback;

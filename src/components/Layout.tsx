@@ -12,8 +12,10 @@ export const NAV = [
   { to: "/audit", label: "Audit Log", roles: OA, ready: true },
   { to: "/akun", label: "Daftar akun", roles: OA, ready: true },
   { to: "/pengaturan", label: "Pengaturan", roles: ALL, ready: true },
-  { to: "/penjualan", label: "Penjualan", roles: ALL, ready: false },
-  { to: "/supplier", label: "Supplier", roles: OA, ready: false },
+  { to: "/penjualan", label: "Penjualan", roles: ALL, ready: true },
+  { to: "/supplier", label: "Supplier", roles: OA, ready: true },
+  { to: "/batch", label: "Batch barang", roles: ALL, ready: true },
+  { to: "/pergerakan", label: "Pergerakan stok", roles: ALL, ready: true },
   { to: "/jadwal", label: "Jadwal Otomatis", roles: OA, ready: false },
   { to: "/laporan", label: "Laporan", roles: ALL, ready: false },
 ];
@@ -74,11 +76,11 @@ export default function Layout() {
       <div className="min-w-0 flex-1">
         <header className="flex flex-wrap items-center gap-3 border-b border-line bg-white px-5 py-3 md:px-8">
           <div className="text-sm text-ink/55">StockPilot AI <span className="mx-1">/</span> <span className="font-semibold text-ink">{current?.label ?? "Dashboard"}</span></div>
-          <input aria-label="Cari" placeholder="Cari produk atau SKU" className="ml-auto w-56 rounded-lg border border-line bg-paper px-3 py-1.5 text-sm" />
+
           <span className="rounded-full bg-teal/12 px-3 py-1 text-xs font-semibold text-teal">Toko buka</span>
           <span className="text-sm text-ink/60">{new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "short", year: "numeric" })}</span>
         </header>
-        <main className="max-w-6xl p-5 md:p-8">{error && <p role="alert">{error}</p>}{["/", "/persediaan"].includes(current.to) && <p className="mb-4 rounded-lg bg-signal/20 p-3 text-sm">Pratinjau dengan data contoh. Tindakan di modul ini hanya simulasi.</p>}<Outlet /></main>
+        <main className="max-w-6xl p-5 md:p-8">{error && <p role="alert">{error}</p>}<Outlet /></main>
         {supportsPasskeys && <BiometricPrompt />}
       </div>
     </div>

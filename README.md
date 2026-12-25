@@ -63,7 +63,7 @@ order by created_at desc, id desc limit 25;
 
 ### Jika Daftar akun gagal memuat saat development
 
-Jalankan FastAPI dan Vite dalam dua terminal dari root project. Login memakai Supabase langsung, sedangkan Daftar akun dan Audit Log membutuhkan proses FastAPI. Untuk mengecek proses tersebut, buka http://localhost:8000/api/v1/health. Jika koneksi ditolak, jalankan `backend\.venv\Scripts\python -m uvicorn backend.main:app --reload --port 8000`, tunggu startup selesai, lalu klik **Muat ulang**. Jika health merespons tetapi browser memblokir request, cocokkan origin Vite dengan FRONTEND_ORIGIN. Konfigurasi development port 5173 mengizinkan localhost dan 127.0.0.1. Untuk port atau domain lain, atur origin yang persis dan restart FastAPI.
+Jalankan FastAPI dan Vite dalam dua terminal dari root project. Login memakai Supabase langsung, sedangkan Daftar akun dan Audit Log membutuhkan proses FastAPI. Untuk mengecek proses tersebut, buka http://localhost:8000/api/v1/health. Jika koneksi ditolak, jalankan `backend\.venv\Scripts\python -m uvicorn backend.main:app --reload --port 8000`, tunggu startup selesai, lalu klik **Muat ulang**. Jika health merespons tetapi browser memblokir request, cocokkan origin Vite dengan FRONTEND_ORIGIN. Konfigurasi development mengizinkan localhost dan 127.0.0.1 pada port 5173 dan 5174. Untuk port atau domain lain, atur origin yang persis dan restart FastAPI.
 
 ## Agen AI dan approval PO
 
@@ -74,3 +74,7 @@ Jalankan FastAPI dan Vite dalam dua terminal dari root project. Login memakai Su
 Tool agen: `make_plan`, `get_inventory_status`, `get_sales_history`, `calculate_reorder_recommendation`, `create_purchase_order_draft`. Tidak ada tool approval. Keputusan hanya lewat akun Owner, dan database memeriksa ulang harga, supplier, stok, dan total sebelum menyetujui.
 
 Tes: `backend\.venv\Scripts\python -m unittest backend.test_accounts backend.test_agent`
+
+## Phase 2 operasional
+
+Panduan modul dan endpoint ada di docs/PHASE_2_IMPLEMENTATION.md. Review migration 005 dan 006 serta preflight melalui docs/PHASE_2_DATABASE_REVIEW.md sebelum mengaktifkan modul operasional. Tes: backend\.venv\Scripts\python -m unittest backend.test_accounts backend.test_operations. Skenario staging ada di docs/PHASE_2_MANUAL_TESTING.md.

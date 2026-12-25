@@ -45,7 +45,7 @@ export async function accountRequest<T>(path: string, options: RequestInit = {},
   if (!response.ok) {
     const detail = result && typeof result === "object" && "detail" in result ? result.detail : null;
     // The API provides actionable domain errors for conflicts, validation and availability.
-    const domainError = [403, 409, 422, 502, 503].includes(response.status) && typeof detail === "string";
+    const domainError = [403, 409, 422, 500, 502, 503, 504].includes(response.status) && typeof detail === "string";
     throw new Error("HTTP " + response.status + " — " +
       (domainError ? detail : httpErrors[response.status] || "Permintaan API gagal."));
   }
