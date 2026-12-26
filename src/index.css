@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 @theme {
   --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
   --color-ink: #22312a;
@@ -20,6 +21,33 @@ body { background: linear-gradient(135deg, #d5e3db 0%, #e9eeea 45%, #eee5d8 100%
 .reveal:nth-child(n+4) { animation-delay: .27s; }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } .animate-spin { animation: spin 1.2s linear infinite !important; } }
 
+/* ===== Animasi halus ===== */
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.96); } }
+@keyframes grow { from { transform: scaleX(0); } }
+@keyframes rowin { from { opacity: 0; transform: translateX(-8px); } }
+/* Isi halaman masuk bergantian dari atas ke bawah */
+.page-in { animation: fade .3s ease backwards; }
+.page-in > * > :not(.reveal):not(dialog) { animation: rise .5s cubic-bezier(.22, 1, .36, 1) backwards; }
+.page-in > * > :nth-child(2) { animation-delay: .06s; }
+.page-in > * > :nth-child(3) { animation-delay: .12s; }
+.page-in > * > :nth-child(n+4) { animation-delay: .18s; }
+/* Popup */
+dialog[open] { animation: pop .28s cubic-bezier(.22, 1, .36, 1); }
+dialog[open]::backdrop { animation: fade .25s ease; }
+/* Baris tabel muncul satu per satu */
+.stack tbody tr { animation: rowin .4s cubic-bezier(.22, 1, .36, 1) backwards; }
+.stack tbody tr:nth-child(2) { animation-delay: .04s; } .stack tbody tr:nth-child(3) { animation-delay: .08s; }
+.stack tbody tr:nth-child(4) { animation-delay: .12s; } .stack tbody tr:nth-child(5) { animation-delay: .16s; }
+.stack tbody tr:nth-child(n+6) { animation-delay: .2s; }
+.bar-grow { transform-origin: left; animation: grow .9s cubic-bezier(.22, 1, .36, 1) .15s backwards; }
+/* Tombol dan tautan terasa menekan */
+button, a { transition: transform .15s ease, background-color .2s ease, color .2s ease, border-color .2s ease, box-shadow .2s ease, opacity .2s ease; }
+button:active:not(:disabled) { transform: scale(.97); }
+/* Ganti tema: warna berubah pelan */
+html.theme-fade, html.theme-fade * { transition: background-color .35s ease, color .35s ease, border-color .35s ease !important; }
+
 /* HP */
 @media (max-width: 767px) {
   input, select, textarea { font-size: 16px !important; max-width: 100%; } /* cegah zoom otomatis di iPhone */
@@ -29,3 +57,20 @@ body { background: linear-gradient(135deg, #d5e3db 0%, #e9eeea 45%, #eee5d8 100%
   .stack td { display: flex; align-items: center; justify-content: space-between; gap: 1rem; white-space: normal; text-align: right; overflow-wrap: anywhere; }
   .stack td::before { content: attr(data-label); flex-shrink: 0; font-size: .85rem; opacity: .55; text-align: left; }
 }
+
+/* ===== Mode gelap ===== */
+html.dark { color-scheme: dark; --color-ink: #e4ede8; --color-teal: #3a8f73; --color-paper: #121916; --color-alert: #f2804d; --color-line: #2e3d36; }
+.dark body { background: linear-gradient(135deg, #0e1512 0%, #121a17 45%, #1a1712 100%) fixed; }
+.dark * { scrollbar-color: rgb(228 237 232 / .2) transparent; }
+.dark .bg-white { background-color: #1c2722; }
+.dark .bg-white\/45, .dark .bg-white\/65, .dark .bg-white\/70, .dark .bg-white\/75 { background-color: rgb(28 39 34 / .85); }
+.dark .bg-white\/80, .dark .bg-white\/90, .dark .hover\:bg-white\/80:hover { background-color: #25332d; }
+.dark .border-white, .dark .border-white\/70, .dark .border-white\/80 { border-color: var(--color-line); }
+.dark .text-teal { color: #72c7aa; }
+.dark .bg-ink { background-color: #2c4a3e; }
+.dark .bg-ink\/40, .dark .bg-ink\/50 { background-color: rgb(0 0 0 / .65); }
+.dark .to-ink { --tw-gradient-to: #16231e; }
+.dark .recharts-wrapper [fill="#22312a"] { fill: #cfe3d9; }
+.dark .recharts-legend-item-text { color: var(--color-ink) !important; }
+.dark .recharts-default-tooltip { background: #1c2722 !important; border-color: var(--color-line) !important; }
+@media (max-width: 767px) { .dark .stack tr { background: rgb(28 39 34 / .85); } }

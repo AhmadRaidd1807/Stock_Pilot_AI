@@ -1,4 +1,43 @@
-import { ReactNode } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
+// Angka naik pelan dari 0 ke nilai akhir.
+export function CountUp({ value }: { value: number }) {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setShown(value); return; }
+    let frame = 0; const start = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min((now - start) / 800, 1);
+      setShown(Math.round(value * (1 - Math.pow(1 - t, 3))));
+      if (t < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
+  return <>{shown}</>;
+}
+// Popup: <dialog> bawaan browser, jadi Esc dan fokus sudah diurus.
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = ""; };
+  }, []);
+  return (
+    <dialog ref={ref} aria-label={title} onCancel={e => { e.preventDefault(); onClose(); }}
+      onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
+      className="m-auto max-h-[90dvh] w-[min(42rem,calc(100%-2rem))] overflow-y-auto rounded-2xl border border-line bg-white p-0 text-ink shadow-2xl backdrop:bg-black/55">
+      <div className="p-5">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="text-lg font-bold">{title}</h2>
+          <button type="button" onClick={onClose} aria-label="Tutup" className="rounded-full px-3 py-1 text-xl leading-none hover:bg-ink/10">×</button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}
 export const Card = ({ children, className = "" }: { children: ReactNode; className?: string }) =>
   <section className={`reveal rounded-2xl border border-white/80 bg-white/65 p-5 shadow-lg shadow-ink/5 backdrop-blur ${className}`}>{children}</section>;
 export const CardTitle = ({ title, hint, right }: { title: string; hint?: string; right?: ReactNode }) =>

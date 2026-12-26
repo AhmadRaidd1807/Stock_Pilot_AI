@@ -1,13 +1,20 @@
 import { useEffect, useState } from "react";
 import { Card, CardTitle, ButtonSpinner } from "../components/ui";
+import ThemeToggle from "../components/ThemeToggle";
 import { supportsPasskeys, supabase } from "../lib/supabase";
 
 type Passkey = { id: string; friendly_name?: string; created_at: string };
 
+// Web hanya bisa menebak jenis perangkat. Metode yang benar-benar dipakai ditentukan sistem HP/laptop.
+const ua = navigator.userAgent;
+const methods = /iPhone|iPad|iPod/.test(ua) ? ["Aktifkan Face ID"]
+  : /Macintosh/.test(ua) ? ["Aktifkan Touch ID"]
+  : /Android/.test(ua) ? ["Aktifkan pengenalan wajah", "Aktifkan sidik jari"]
+  : ["Aktifkan wajah (Windows Hello)", "Aktifkan sidik jari"];
+
 export default function Settings() {
   const [keys, setKeys] = useState<Passkey[]>([]);
   const [busy, setBusy] = useState(false);
-  const [method, setMethod] = useState("");
   const [msg, setMsg] = useState("");
 
   async function load() {
@@ -21,6 +28,11 @@ export default function Settings() {
     }
   }
   useEffect(() => { void load(); }, []);
+  // Cek apakah perangkat punya kunci layar/biometrik sama sekali.
+  const [available, setAvailable] = useState(supportsPasskeys);
+  useEffect(() => {
+    if (supportsPasskeys) void PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(setAvailable);
+  }, []);
 
   async function updateKey(id?: string) {
     if (!supabase || busy) return;
@@ -45,6 +57,9 @@ export default function Settings() {
   return (
     <div className="">
       <h1 className="mb-5 text-2xl font-extrabold">Pengaturan</h1>
+      <Card className="mb-5">
+        <CardTitle title="Tampilan" hint="Pilih mode terang atau gelap." right={<ThemeToggle className="border border-line bg-white/70" />} />
+      </Card>
       <Card>
         <CardTitle title="Face ID & biometrik" hint="Masuk pakai wajah, sidik jari, atau PIN perangkat." />
         {keys.map((k) => (
@@ -54,14 +69,12 @@ export default function Settings() {
           </div>
         ))}
         <div className="mt-2 flex flex-wrap gap-2">
-          {["Face ID", "Biometrik"].map((label) => (
-            <button key={label} onClick={() => { setMethod(label); void updateKey(); }} disabled={!supportsPasskeys || busy} className="min-w-40 rounded-lg bg-teal px-4 py-2 font-semibold text-white disabled:opacity-50">
-              {busy && method === label ? <ButtonSpinner /> : "Daftarkan " + label}
-            </button>
-          ))}
+          {methods.map(label => <button key={label} onClick={() => updateKey()} disabled={!available || busy} className="min-w-56 rounded-lg bg-teal px-4 py-2 font-semibold text-white disabled:opacity-50">
+            {busy ? <ButtonSpinner /> : label}
+          </button>)}
         </div>
-        <p className="mt-3 text-sm text-ink/60">Satu perangkat cukup didaftarkan sekali. Wajah atau sidik jari dipilih oleh perangkat.</p>
-        {!supportsPasskeys && <p className="mt-3 text-sm text-ink/60">Perangkat atau origin ini belum mendukung passkey.</p>}
+        <p className="mt-3 text-sm text-ink/60">Cukup daftar sekali per perangkat. Jendela sistem yang muncul menentukan wajah, sidik jari, atau PIN, sesuai yang sudah diatur di perangkat.</p>
+        {!available && <p className="mt-3 text-sm text-ink/60">Perangkat ini belum punya biometrik atau kunci layar yang bisa dipakai.</p>}
         {msg && <p role="status" className="mt-3 text-sm">{msg}</p>}
       </Card>
     </div>

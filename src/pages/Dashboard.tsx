@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { BarChart, Bar, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { accountRequest } from "../lib/accounts";
-import { Badge, Card, Skeleton } from "../components/ui";
+import { Badge, Card, Skeleton, Modal, CountUp } from "../components/ui";
 import { rupiah } from "../lib/format";
 import { useAuth } from "../lib/auth";
 interface Summary {
@@ -25,7 +25,7 @@ const Stat = ({ label, value, tint, icon }: { label: string; value: string | num
     </span>
     <div className="min-w-0">
       <p className="text-xs font-semibold uppercase text-ink/50">{label}</p>
-      <p className="text-2xl font-bold tabular-nums">{value}</p>
+      <p className="text-2xl font-bold tabular-nums">{typeof value === "number" ? <CountUp value={value} /> : value}</p>
     </div>
   </Card>
 );
@@ -38,6 +38,7 @@ export default function Dashboard() {
   const [revision,refresh] = useState(0);
   const [data,setData] = useState<Summary>();
   const [error,setError] = useState("");
+  const [stockDetail,setStockDetail] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     setData(undefined); setError("");
@@ -70,7 +71,7 @@ export default function Dashboard() {
                 ["Kedaluwarsa", data.expired, "text-alert"],
                 ["\u2264 " + data.expiry_days + " hari lagi", data.expiring, "text-kardus"],
               ] as const).map(([label, value, color]) => <div key={label} className="rounded-xl bg-white/80 py-3">
-                <p className={`text-3xl font-extrabold tabular-nums ${value ? color : "text-ink/30"}`}>{value}</p>
+                <p className={`text-3xl font-extrabold tabular-nums ${value ? color : "text-ink/30"}`}><CountUp value={value} /></p>
                 <p className="text-xs text-ink/60">{label}</p>
               </div>)}
             </div>
@@ -91,10 +92,13 @@ export default function Dashboard() {
         </div>
         <div className="space-y-5 xl:col-span-2">
           <Card>
-            <Head title="Kondisi stok" to="/persediaan" label="Detail" />
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h2 className="font-bold">Kondisi stok</h2>
+              <button type="button" onClick={()=>setStockDetail(true)} className="text-xs font-semibold text-teal hover:underline">Detail</button>
+            </div>
             <div className="flex h-2 overflow-hidden rounded-full bg-ink/10">
               {([[safe,"bg-teal"],[data.low,"bg-kardus"],[data.empty,"bg-alert"]] as const).map(([n,color]) =>
-                <span key={color} className={color} style={{ width: (data.sku ? n / data.sku * 100 : 0) + "%" }} />)}
+                <span key={color} className={color + " bar-grow"} style={{ width: (data.sku ? n / data.sku * 100 : 0) + "%" }} />)}
             </div>
             <dl className="mt-4 grid grid-cols-4 text-center">
               {([["Total",data.sku],["Aman",safe],["Rendah",data.low],["Habis",data.empty]] as const).map(([label,value]) =>
@@ -138,5 +142,14 @@ export default function Dashboard() {
           </div>)}
         </Card>
       </div>
-    </>}</div>;
+    </>}
+    {stockDetail && data && <Modal title="Detail kondisi stok" onClose={()=>setStockDetail(false)}>
+      <p className="text-sm">{data.sku} produk: {safe} aman, {data.low} rendah, {data.empty} habis.</p>
+      <ul className="mt-3 text-sm">{data.attention.map(p=><li key={p.sku} className="flex items-center justify-between gap-3 border-t border-ink/10 py-2">
+        <span className="min-w-0"><b>{p.name}</b><span className="block text-xs text-ink/55">Stok {p.stock}, minimum {p.min_stock}</span></span>
+        <Badge tone={p.stock === 0 ? "bad" : "warn"}>{p.stock === 0 ? "Habis" : "Rendah"}</Badge>
+      </li>)}</ul>
+      <Link to="/persediaan" className="mt-4 inline-block rounded-full bg-teal px-4 py-2 text-sm font-semibold text-white">Buka persediaan</Link>
+    </Modal>}
+  </div>;
 }
