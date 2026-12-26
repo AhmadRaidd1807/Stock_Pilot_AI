@@ -20,10 +20,8 @@ class OperationsTest(unittest.TestCase):
         app.dependency_overrides[current_profile] = lambda: Profile(id=UID, role=self.role, full_name="QA", created_at="")
         app.dependency_overrides[caller_headers] = lambda: {"Authorization": "Bearer fixture", "apikey": "public"}
         self.addCleanup(app.dependency_overrides.clear)
-        patch.dict(os.environ, SUPABASE_URL="https://test.invalid", SUPABASE_ANON_KEY="public-test").start()
-        self.addCleanup(patch.stopall)
-        self.client = TestClient(app)
-        self.addCleanup(self.client.close)
+        self.enterContext(patch.dict(os.environ, SUPABASE_URL="https://test.invalid", SUPABASE_ANON_KEY="public-test"))
+        self.client = self.enterContext(TestClient(app))
         app.state.client = httpx.AsyncClient(base_url="https://fixture.invalid", transport=httpx.MockTransport(self.upstream))
 
     def upstream(self, req):
@@ -108,4 +106,3 @@ class OperationsTest(unittest.TestCase):
             self.assertNotIn("private upstream detail",response.text)
         with patch.dict("os.environ",EXPIRY_WARNING_DAYS="invalid"):
             self.assertEqual(self.client.get("/api/v1/dashboard/summary").status_code,500)
-

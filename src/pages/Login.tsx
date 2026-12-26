@@ -6,7 +6,7 @@ import { configError, supportsPasskeys, supabase } from "../lib/supabase";
 import ThemeToggle from "../components/ThemeToggle";
 
 const field =
-  "w-full rounded-2xl border border-transparent bg-white py-3 pl-11 pr-11 text-sm text-[#22312a] shadow-md shadow-black/10 outline-none focus:border-[#22312a] placeholder:text-[#22312a]/35";
+  "w-full rounded-2xl border border-transparent bg-surface/90 py-3 pl-11 pr-11 text-sm text-ink shadow-md shadow-black/10 outline-none placeholder:text-ink/40 focus:border-teal";
 
 const Icon = ({ children, className = "h-5 w-5" }: { children: ReactNode; className?: string }) => (
   <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -83,25 +83,25 @@ export default function Login() {
       </div>
 
       <main className="reveal relative w-full max-w-md">
-        <div className="rounded-[2rem] border border-white/70 bg-white/90 p-8 shadow-xl shadow-black/20 backdrop-blur-md">
-          <h1 className="text-center text-2xl font-semibold text-[#22312a]">Masuk ke akun</h1>
-          <p className="mt-1 text-center text-xs text-[#22312a]/70">Belum punya akun? Hubungi Admin.</p>
+        <div className="rounded-[2rem] border border-white/70 bg-surface/75 p-8 dark:border-line shadow-xl shadow-black/20 backdrop-blur-md">
+          <h1 className="text-center text-2xl font-semibold text-ink">Masuk ke akun</h1>
+          <p className="mt-1 text-center text-xs text-ink/80">Belum punya akun? Hubungi Admin.</p>
 
           <form onSubmit={submit} className="mt-6 space-y-4">
             <label className="relative block">
               <span className="sr-only">Email</span>
-              <Icon className="absolute left-4 top-3.5 h-4 w-4 text-[#22312a]/55">
+              <Icon className="absolute left-4 top-3.5 h-4 w-4 text-ink/60">
                 <path d="M3 6h18v12H3zM3 7l9 6 9-6" />
               </Icon>
               <input type="email" autoComplete="username" required placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} className={field} />
             </label>
 
             <div className="relative">
-              <Icon className="absolute left-4 top-3.5 h-4 w-4 text-[#22312a]/55">
+              <Icon className="absolute left-4 top-3.5 h-4 w-4 text-ink/60">
                 <path d="M6 10h12v10H6zM8.5 10V7.5a3.5 3.5 0 0 1 7 0V10" />
               </Icon>
               <input type={show ? "text" : "password"} aria-label="Password" autoComplete="current-password" required placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} className={field} />
-              <button type="button" onClick={() => setShow(!show)} aria-label={show ? "Sembunyikan password" : "Tampilkan password"} className="absolute right-4 top-3.5 text-[#22312a]/55">
+              <button type="button" onClick={() => setShow(!show)} aria-label={show ? "Sembunyikan password" : "Tampilkan password"} className="absolute right-4 top-3.5 text-ink/60">
                 <Icon className="h-4 w-4">
                   <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" />
                   {!show && <path d="M4 4l16 16" />}
@@ -111,16 +111,16 @@ export default function Login() {
 
             {(err || error) && <p role="alert" className="text-sm text-alert">{err || error}</p>}
 
-            <button disabled={busy || !supabase} className="w-full rounded-2xl bg-[#22312a] py-3 text-lg font-medium text-white shadow-lg shadow-black/20 hover:bg-[#31463c] disabled:opacity-50">
+            <button disabled={busy || !supabase} className="w-full rounded-2xl bg-[#22312a] dark:bg-[#2f6b58] py-3 text-lg font-medium text-white shadow-lg shadow-black/20 hover:bg-[#31463c] dark:hover:bg-[#3a8f73] disabled:opacity-50">
               {busy && !method ? <ButtonSpinner /> : "Masuk"}
             </button>
           </form>
 
-          <div className="my-4 flex items-center gap-3 text-xs text-[#22312a]/60">
-            <span className="h-px flex-1 bg-[#22312a]/30" />atau<span className="h-px flex-1 bg-[#22312a]/30" />
+          <div className="my-4 flex items-center gap-3 text-xs text-ink/70">
+            <span className="h-px flex-1 bg-ink/30" />atau<span className="h-px flex-1 bg-ink/30" />
           </div>
 
-          <button type="button" onClick={biometricLogin} disabled={!supabase || !supportsPasskeys || busy} className="flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-3 text-sm font-semibold text-[#22312a] shadow-md shadow-black/10 disabled:opacity-50">
+          <button type="button" onClick={biometricLogin} disabled={!supabase || !supportsPasskeys || busy} className="flex w-full items-center justify-center gap-2 rounded-2xl bg-surface/90 py-3 text-sm font-semibold text-ink shadow-md shadow-black/10 disabled:opacity-50">
             {method ? <ButtonSpinner /> : <>
               <Icon><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9v1.5M15 9v1.5M12 9v4h-1M9 15.5q3 2 6 0" /></Icon>
               <Icon><path d="M5 6.5a9 9 0 0 1 14 0M3.5 11a8.5 8.5 0 0 1 17 0v2.5M6 17c-.6-1.6-.5-3.6-.5-6a6.5 6.5 0 0 1 13 0c0 3 .2 5-.8 7.5M9 20c-1-2.5-.5-5.5-.5-9a3.5 3.5 0 0 1 7 0c0 4 0 7-1.5 10M12 11c0 4 .2 7-1 10" /></Icon>
