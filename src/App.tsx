@@ -5,6 +5,7 @@ import Accounts from "./pages/Accounts";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import Inventory from "./pages/Inventory";
+import Operations from "./pages/Operations";
 import Audit from "./pages/Audit";
 import Assistant from "./pages/Assistant";
 import Approval from "./pages/Approval";
@@ -19,6 +20,10 @@ export default function App() {
           <Route element={<Layout />}>
             <Route index element={<Dashboard />} />
             <Route path="persediaan" element={<Inventory />} />
+            <Route path="supplier" element={<Operations key="suppliers" module="suppliers" />} />
+            <Route path="batch" element={<Operations key="batches" module="batches" />} />
+            <Route path="pergerakan" element={<Operations key="stock-movements" module="stock-movements" />} />
+            <Route path="penjualan" element={<Operations key="sales" module="sales" />} />
             <Route path="asisten" element={<Assistant />} />
             <Route path="persetujuan" element={<Approval />} />
             <Route path="audit" element={<Audit />} />

@@ -1,13 +1,31 @@
 @import "tailwindcss";
 @theme {
   --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
-  --color-ink: #0f2a2e;
-  --color-teal: #0e9477;
+  --color-ink: #22312a;
+  --color-teal: #2f6b58;
   --color-signal: #f2b705;
-  --color-paper: #eef3f1;
+  --color-paper: #e3eae6;
   --color-alert: #c2410c;
-  --color-line: #dbe5e2;
+  --color-line: #d3ded8;
+  --color-kardus: #b08a5a;
 }
-body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); }
+html { font-size: 14px; scroll-behavior: smooth; }
+* { scrollbar-width: thin; scrollbar-color: rgb(34 49 42 / .22) transparent; }
+body { background: linear-gradient(135deg, #d5e3db 0%, #e9eeea 45%, #eee5d8 100%) fixed; color: var(--color-ink); font-family: var(--font-sans); }
 :focus-visible { outline: 2px solid var(--color-teal); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@keyframes reveal { from { opacity: 0; transform: translateY(18px) scale(.98); } }
+.reveal { animation: reveal .6s cubic-bezier(.22, 1, .36, 1) backwards; }
+.reveal:nth-child(2) { animation-delay: .09s; }
+.reveal:nth-child(3) { animation-delay: .18s; }
+.reveal:nth-child(n+4) { animation-delay: .27s; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } .animate-spin { animation: spin 1.2s linear infinite !important; } }
+
+/* HP */
+@media (max-width: 767px) {
+  input, select, textarea { font-size: 16px !important; max-width: 100%; } /* cegah zoom otomatis di iPhone */
+  .stack thead { display: none; }
+  .stack, .stack tbody, .stack tr { display: block; width: 100%; }
+  .stack tr { margin-bottom: .75rem; border: 1px solid var(--color-line); border-radius: 1rem; background: rgb(255 255 255 / .8); padding: .5rem .25rem; }
+  .stack td { display: flex; align-items: center; justify-content: space-between; gap: 1rem; white-space: normal; text-align: right; overflow-wrap: anywhere; }
+  .stack td::before { content: attr(data-label); flex-shrink: 0; font-size: .85rem; opacity: .55; text-align: left; }
+}

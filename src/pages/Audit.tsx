@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { accountRequest } from "../lib/accounts";
-import { Badge, Card } from "../components/ui";
+import { Badge, Card, Skeleton } from "../components/ui";
 
 interface AuditRow {
   id: number;
@@ -49,7 +49,7 @@ export default function Audit() {
   const shown = rows.slice(0, pageSize);
   const days = [...new Set(shown.map(row => day(row.created_at)))];
 
-  return <div className="max-w-3xl space-y-5">
+  return <div className="space-y-5">
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div><h1 className="text-2xl font-extrabold">Audit Log</h1><p className="text-ink/60">Siapa melakukan apa di toko, dan hasilnya.</p></div>
       <button className={button} onClick={() => setQuery({ ...query })}>Muat ulang</button>
@@ -59,7 +59,7 @@ export default function Audit() {
         <button key={key} aria-pressed={query.result === key} onClick={() => setQuery({ result: key, page: 0 })}
           className={`rounded-full px-4 py-2 text-sm font-semibold ${query.result === key ? "bg-ink text-white" : "border border-line bg-white"}`}>{label}</button>)}
     </div>
-    {loading ? <p role="status">Memuat aktivitas…</p>
+    {loading ? <Skeleton variant="list" />
       : error ? <p role="alert" className="text-alert">{error}</p>
       : !shown.length ? <Card><p>Belum ada aktivitas untuk saringan ini.</p></Card>
       : days.map(date => <section key={date}>

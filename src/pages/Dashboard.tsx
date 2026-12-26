@@ -1,74 +1,142 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { getActivities, getMovement, getPOs, getProducts } from "../lib/api";
-import { daysUntil, rupiah, STATUS_UI, statusOf } from "../lib/format";
+import { BarChart, Bar, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { accountRequest } from "../lib/accounts";
+import { Badge, Card, Skeleton } from "../components/ui";
+import { rupiah } from "../lib/format";
 import { useAuth } from "../lib/auth";
-import { Activity, Movement, PO, Product } from "../lib/types";
-import { Badge, Card, CardTitle } from "../components/ui";
-const COLORS = ["#0e9477", "#0f2a2e", "#f2b705", "#7aa89d", "#c2410c"];
+interface Summary {
+  sku: number; low: number; empty: number; value: string | null; units: number; revenue: string | null;
+  expired: number; expiring: number; expiry_days: number;
+  attention: {sku:string; name:string; stock:number; min_stock:number}[];
+  activities: {type:string; qty:number; name:string; created_at:string}[];
+  trend: { day: string; masuk: number; keluar: number; terjual: number }[];
+}
+const Head = ({ title, to, label }: { title: string; to?: string; label?: string }) => (
+  <div className="mb-4 flex items-center justify-between gap-3">
+    <h2 className="font-bold">{title}</h2>
+    {to && <Link to={to} className="text-xs font-semibold text-teal hover:underline">{label}</Link>}
+  </div>
+);
+const Stat = ({ label, value, tint, icon }: { label: string; value: string | number; tint: string; icon: string }) => (
+  <Card className="flex items-center gap-3">
+    <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${tint}`}>
+      <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
+    </span>
+    <div className="min-w-0">
+      <p className="text-xs font-semibold uppercase text-ink/50">{label}</p>
+      <p className="text-2xl font-bold tabular-nums">{value}</p>
+    </div>
+  </Card>
+);
+const TYPES: Record<string, string> = { in: "Masuk", out: "Keluar", adjustment: "Penyesuaian" };
+const shortDay = (day: string) => new Date(day + "T00:00:00").toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+
 export default function Dashboard() {
   const { user } = useAuth();
-  const [ps, setPs] = useState<Product[]>([]); const [pos, setPos] = useState<PO[]>([]);
-  const [mv, setMv] = useState<Movement[]>([]); const [acts, setActs] = useState<Activity[]>([]);
-  useEffect(() => { getProducts().then(setPs); getPOs().then(setPos); getMovement().then(setMv); getActivities().then(setActs); }, []);
-  const need = ps.filter((p) => statusOf(p) !== "aman").sort((a, b) => a.stock / a.minStock - b.stock / b.minStock);
-  const critical = need.filter((p) => ["habis", "kritis"].includes(statusOf(p)));
-  const expiring = ps.filter((p) => p.nearestExpiry && daysUntil(p.nearestExpiry) <= 30);
-  const pending = pos.filter((p) => p.status === "draft");
-  const stats = [
-    ["Nilai persediaan", rupiah(ps.reduce((s, p) => s + p.stock * p.buyPrice, 0)), "bg-teal"],
-    ["Jenis barang (SKU)", `${ps.length} produk`, "bg-ink"],
-    ["Stok di bawah minimum", `${need.length} barang`, "bg-alert"],
-    ["PO menunggu persetujuan", `${pending.length} PO`, "bg-signal"],
-  ];
-  const bar = ps.map((p) => ({ name: p.name.split(" ").slice(0, 2).join(" "), Stok: p.stock, Minimum: p.minStock }));
-  const byCat = Object.entries(ps.reduce<Record<string, number>>((a, p) => ({ ...a, [p.category]: (a[p.category] ?? 0) + p.stock * p.buyPrice }), {})).map(([name, value]) => ({ name, value }));
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div><h1 className="text-2xl font-extrabold">Selamat pagi, {user?.name}!</h1><p className="text-ink/60">Kondisi persediaan toko hari ini.</p></div>
-        {user?.role !== "Staf" && <Link to="/asisten" className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white">Tanya StockPilot AI</Link>}
-      </div>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {stats.map(([l, v, c]) => (
-          <div key={l} className="overflow-hidden rounded-xl border border-line bg-white"><div className={`h-1 ${c}`} /><div className="p-4"><div className="text-sm text-ink/60">{l}</div><div className="mt-1 text-xl font-extrabold">{v}</div></div></div>))}
-      </div>
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardTitle title="Stok kritis" hint="Urut dari yang paling mendesak" right={<Link to="/persediaan" className="text-sm font-semibold text-teal">Lihat semua</Link>} />
-          <div className="overflow-x-auto"><table className="w-full min-w-[480px] text-left text-sm">
-            <thead className="text-ink/55"><tr><th className="pb-2">Produk</th><th>SKU</th><th>Stok</th><th>Min</th><th>Status</th></tr></thead>
-            <tbody>{need.slice(0, 6).map((p) => (
-              <tr key={p.id} className="border-t border-line"><td className="py-2 font-semibold">{p.name}</td><td className="text-ink/55">{p.sku}</td>
-                <td className="font-semibold text-alert">{p.stock} {p.unit}</td><td>{p.minStock}</td><td><Badge tone={STATUS_UI[statusOf(p)].tone}>{STATUS_UI[statusOf(p)].label}</Badge></td></tr>))}</tbody>
-          </table></div>
-        </Card>
-        <section className="rounded-xl bg-ink p-5 text-white">
-          <div className="flex items-center justify-between"><h2 className="font-bold">Catatan AI hari ini</h2><span className="rounded-full bg-signal px-2 py-0.5 text-xs font-bold text-ink">Contoh</span></div>
-          <ul className="mt-4 space-y-3 text-sm leading-relaxed">
-            <li className="border-l-2 border-signal pl-3"><b>{critical.length} produk</b> berstatus kritis atau habis dan perlu dipesan segera.</li>
-            <li className="border-l-2 border-signal pl-3"><b>{need.length} produk</b> berada di bawah stok minimum.</li>
-            <li className="border-l-2 border-signal pl-3"><b>{expiring.length} produk</b> mendekati kedaluwarsa dalam 30 hari.</li>
-            <li className="border-l-2 border-signal pl-3"><b>{pending.length} draft PO</b> menunggu persetujuan Owner.</li>
-          </ul>
-          <Link to="/persetujuan" className="mt-5 block rounded-lg bg-teal py-2 text-center text-sm font-semibold">Tinjau draft PO</Link>
-        </section>
-      </div>
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2"><CardTitle title="Stok vs minimum" hint="Batang stok di bawah minimum perlu dipesan" />
-          <div className="h-64"><ResponsiveContainer><BarChart data={bar}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="name" tick={{ fontSize: 11 }} interval={0} angle={-25} textAnchor="end" height={56} /><YAxis tick={{ fontSize: 11 }} /><Tooltip /><Legend />
-            <Bar dataKey="Stok" fill="#0e9477" radius={[4, 4, 0, 0]} /><Bar dataKey="Minimum" fill="#0f2a2e" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></Card>
-        <Card><CardTitle title="Nilai per kategori" />
-          <div className="h-64"><ResponsiveContainer><PieChart><Pie data={byCat} dataKey="value" nameKey="name" innerRadius={50} outerRadius={80}>{byCat.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}</Pie><Tooltip formatter={(v) => rupiah(Number(v))} /><Legend /></PieChart></ResponsiveContainer></div></Card>
-      </div>
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2"><CardTitle title="Pergerakan stok 7 hari" />
-          <div className="h-56"><ResponsiveContainer><LineChart data={mv}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="hari" tick={{ fontSize: 11 }} /><YAxis tick={{ fontSize: 11 }} /><Tooltip /><Legend />
-            <Line type="monotone" dataKey="masuk" name="Stok masuk" stroke="#0e9477" strokeWidth={2} /><Line type="monotone" dataKey="keluar" name="Stok keluar" stroke="#c2410c" strokeWidth={2} /></LineChart></ResponsiveContainer></div></Card>
-        <Card><CardTitle title="Aktivitas terbaru" right={user?.role !== "Staf" ? <Link to="/audit" className="text-sm font-semibold text-teal">Audit log</Link> : undefined} />
-          <ul className="space-y-3 text-sm">{acts.map((a, i) => <li key={i}><div className="flex justify-between text-xs text-ink/50"><span>{a.who}</span><span>{a.time}</span></div><div>{a.text}</div></li>)}</ul></Card>
+  const [days,setDays] = useState(7);
+  const [revision,refresh] = useState(0);
+  const [data,setData] = useState<Summary>();
+  const [error,setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    setData(undefined); setError("");
+    accountRequest<Summary>("/dashboard/summary?days="+days,{signal:controller.signal})
+      .then(value => { if (!controller.signal.aborted) setData(value); })
+      .catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  },[days,revision,user?.id]);
+  const safe = data ? Math.max(data.sku - data.low - data.empty, 0) : 0;
+  const manager = user?.role !== "Staf";
+  return <div className="space-y-5">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-3xl font-extrabold">Dashboard</h1>
+      <div className="flex gap-2 text-sm">
+        <select aria-label="Periode transaksi" value={days} onChange={e=>setDays(Number(e.target.value))} className="rounded-xl border border-white bg-white/70 px-3 py-2">
+          {[7,30,90].map(d=><option key={d} value={d}>{d} hari terakhir</option>)}
+        </select>
+        <button onClick={()=>refresh(n=>n+1)} className="rounded-xl bg-teal px-4 py-2 font-semibold text-white">Muat ulang</button>
       </div>
     </div>
-  );
+    {error ? <p role="alert" className="text-alert">{error}</p> : !data ? <Skeleton variant="dashboard" /> : <>
+      <div className="grid items-start gap-5 xl:grid-cols-5">
+        <div className="space-y-5 xl:col-span-3">
+          <Card>
+            <Head title="Perlu tindakan" to="/batch" label="Lihat batch" />
+            <div className="grid grid-cols-2 gap-3 text-center sm:grid-cols-4">
+              {([
+                ["Stok habis", data.empty, "text-alert"],
+                ["Stok rendah", data.low, "text-kardus"],
+                ["Kedaluwarsa", data.expired, "text-alert"],
+                ["\u2264 " + data.expiry_days + " hari lagi", data.expiring, "text-kardus"],
+              ] as const).map(([label, value, color]) => <div key={label} className="rounded-xl bg-white/80 py-3">
+                <p className={`text-3xl font-extrabold tabular-nums ${value ? color : "text-ink/30"}`}>{value}</p>
+                <p className="text-xs text-ink/60">{label}</p>
+              </div>)}
+            </div>
+          </Card>
+          <Card>
+            <Head title="Produk prioritas" to="/persediaan" label="Lihat semua" />
+            {!data.attention.length ? <p className="text-sm text-ink/60">Semua produk di atas minimum atau katalog kosong.</p> :
+            <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+              <thead className="text-xs uppercase text-ink/45"><tr><th className="py-2">Produk</th><th className="text-right">Stok</th><th className="text-right">Min</th><th className="text-right">Status</th></tr></thead>
+              <tbody>{data.attention.map(p=><tr key={p.sku} className="border-t border-ink/10">
+                <td className="py-3"><span className="font-semibold">{p.name}</span><span className="block text-xs text-ink/45">{p.sku}</span></td>
+                <td className="text-right tabular-nums">{p.stock}</td>
+                <td className="text-right tabular-nums text-ink/50">{p.min_stock}</td>
+                <td className="text-right"><Badge tone={p.stock === 0 ? "bad" : "warn"}>{p.stock === 0 ? "Habis" : "Rendah"}</Badge></td>
+              </tr>)}</tbody>
+            </table></div>}
+          </Card>
+        </div>
+        <div className="space-y-5 xl:col-span-2">
+          <Card>
+            <Head title="Kondisi stok" to="/persediaan" label="Detail" />
+            <div className="flex h-2 overflow-hidden rounded-full bg-ink/10">
+              {([[safe,"bg-teal"],[data.low,"bg-kardus"],[data.empty,"bg-alert"]] as const).map(([n,color]) =>
+                <span key={color} className={color} style={{ width: (data.sku ? n / data.sku * 100 : 0) + "%" }} />)}
+            </div>
+            <dl className="mt-4 grid grid-cols-4 text-center">
+              {([["Total",data.sku],["Aman",safe],["Rendah",data.low],["Habis",data.empty]] as const).map(([label,value]) =>
+                <div key={label}><dt className="text-xs uppercase text-ink/45">{label}</dt><dd className="text-lg font-bold">{value}</dd></div>)}
+            </dl>
+          </Card>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Stat label="Unit terjual" value={data.units} tint="bg-teal/15 text-teal" icon="M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2" />
+            <Stat label="Total SKU" value={data.sku} tint="bg-kardus/20 text-kardus" icon="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8" />
+            {data.revenue !== null && <div className="sm:col-span-2"><Stat label="Penjualan" value={rupiah(Number(data.revenue))} tint="bg-signal/25 text-ink" icon="M3 17l6-6 4 4 8-9M15 6h6v6" /></div>}
+            {data.value !== null && <div className="sm:col-span-2"><Stat label="Nilai persediaan" value={rupiah(Number(data.value))} tint="bg-teal/15 text-teal" icon="M3 6h18v12H3zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" /></div>}
+          </div>
+          <div className="reveal rounded-2xl bg-gradient-to-br from-teal to-ink p-6 text-white shadow-lg">
+            <p className="text-xs font-semibold uppercase text-white/70">Jangan lupa</p>
+            <p className="mt-1 text-xl font-bold">{data.low + data.empty ? `${data.low + data.empty} produk perlu dipesan ulang` : "Stok aman hari ini"}</p>
+            <Link to={manager ? "/asisten" : "/persediaan"} className="mt-4 inline-block rounded-full bg-white px-4 py-2 text-xs font-bold text-ink">
+              {manager ? "Buat draft pesanan" : "Cek persediaan"}
+            </Link>
+          </div>
+        </div>
+      </div>
+      <div className="grid items-start gap-5 xl:grid-cols-5">
+        <Card className="xl:col-span-3">
+          <Head title="Pergerakan stok dan penjualan (unit)" />
+          <div className="h-64"><ResponsiveContainer><BarChart data={data.trend}>
+            <XAxis dataKey="day" tickFormatter={shortDay} tickLine={false} fontSize={12} />
+            <YAxis allowDecimals={false} width={32} axisLine={false} tickLine={false} fontSize={12} />
+            <Tooltip labelFormatter={shortDay} /><Legend />
+            <Bar dataKey="masuk" name="Masuk" fill="#2f6b58" radius={[4,4,0,0]} />
+            <Bar dataKey="keluar" name="Keluar" fill="#b08a5a" radius={[4,4,0,0]} />
+            <Bar dataKey="terjual" name="Terjual" fill="#22312a" radius={[4,4,0,0]} />
+          </BarChart></ResponsiveContainer></div>
+        </Card>
+        <Card className="xl:col-span-2">
+          <Head title="Transaksi terbaru" to="/pergerakan" label="Lihat semua" />
+          {!data.activities.length && <p className="text-sm text-ink/60">Belum ada transaksi.</p>}
+          {data.activities.map((m,i)=><div key={i} className="flex justify-between gap-3 border-t border-ink/10 py-3 text-sm">
+            <div className="min-w-0"><p className="font-semibold">{m.name}</p>
+              <p className="text-xs text-ink/50">{new Date(m.created_at).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}</p></div>
+            <p className="shrink-0 text-right">{TYPES[m.type] ?? m.type}<span className="block font-bold tabular-nums">{m.qty} unit</span></p>
+          </div>)}
+        </Card>
+      </div>
+    </>}</div>;
 }

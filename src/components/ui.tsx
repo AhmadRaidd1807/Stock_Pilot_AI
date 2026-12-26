@@ -1,8 +1,32 @@
 import { ReactNode } from "react";
 export const Card = ({ children, className = "" }: { children: ReactNode; className?: string }) =>
-  <section className={`rounded-xl border border-line bg-white p-5 ${className}`}>{children}</section>;
+  <section className={`reveal rounded-2xl border border-white/80 bg-white/65 p-5 shadow-lg shadow-ink/5 backdrop-blur ${className}`}>{children}</section>;
 export const CardTitle = ({ title, hint, right }: { title: string; hint?: string; right?: ReactNode }) =>
   <div className="mb-3 flex items-start justify-between gap-3"><div><h2 className="font-bold">{title}</h2>{hint && <p className="text-sm text-ink/55">{hint}</p>}</div>{right}</div>;
 const TONES = { ok: "bg-teal/12 text-teal", warn: "bg-signal/30 text-ink", bad: "bg-alert/12 text-alert", mute: "bg-ink/10 text-ink/60" };
 export const Badge = ({ tone, children }: { tone: keyof typeof TONES; children: ReactNode }) =>
   <span className={`inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${TONES[tone]}`}>{children}</span>;
+// Skeleton: kerangka abu-abu selagi data dimuat.
+const Bone = ({ className }: { className: string }) => <div className={`animate-pulse rounded-xl bg-ink/10 ${className}`} />;
+const rows = (n: number, height: string) => Array.from({ length: n }, (_, i) => <Bone key={i} className={height} />);
+export const Skeleton = ({ variant }: { variant: "dashboard" | "table" | "list" | "screen" | "login" }) => {
+  const views = {
+    dashboard: <div className="grid gap-5 xl:grid-cols-5">
+      <div className="space-y-5 xl:col-span-3"><Bone className="h-36" /><Bone className="h-80" /></div>
+      <div className="space-y-5 xl:col-span-2"><Bone className="h-28" /><div className="grid grid-cols-2 gap-4">{rows(4, "h-24")}</div><Bone className="h-32" /></div>
+    </div>,
+    table: <div className="space-y-3"><Bone className="h-6 w-1/3" />{rows(6, "h-11")}</div>,
+    list: <div className="space-y-4">{rows(3, "h-28")}</div>,
+    screen: <div className="flex min-h-screen gap-6 p-5">
+      <div className="hidden w-52 space-y-3 md:block">{rows(9, "h-9")}</div>
+      <div className="flex-1 space-y-5"><Bone className="h-10 w-64" /><Bone className="h-40" /><Bone className="h-72" /></div>
+    </div>,
+    login: <div className="grid min-h-dvh place-items-center p-5">
+      <div className="w-full max-w-md space-y-4"><Bone className="mx-auto h-12 w-56" /><Bone className="h-96" /></div>
+    </div>,
+  };
+  return <div role="status" aria-label="Memuat">{views[variant]}</div>;
+};
+// Loading kecil di dalam tombol.
+export const ButtonSpinner = () =>
+  <span role="status" aria-label="Memproses" className="inline-block size-5 animate-spin rounded-full border-2 border-current border-t-transparent align-middle" />;
