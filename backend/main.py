@@ -49,7 +49,7 @@ frontend_origin = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173").strip().
 local_origins = [f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (5173, 5174)]
 allowed_origins = local_origins if frontend_origin in local_origins else [frontend_origin]
 app.add_middleware(CORSMiddleware, allow_origins=allowed_origins,
-                   allow_methods=["GET", "POST", "PATCH"], allow_headers=["Authorization", "Content-Type"])
+                   allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type"])
 
 
 @app.exception_handler(RequestValidationError)

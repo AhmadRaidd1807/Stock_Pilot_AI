@@ -262,6 +262,91 @@ async def sale_detail(item_id: UUID, request: Request, caller: Caller, headers: 
     return rows[0]
 
 
+class Schedule(Input):
+    name: Text
+    task_type: Text
+    frequency: Literal["harian", "mingguan", "bulanan"]
+    run_time: Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$")]
+    run_day: Text | None = None
+    active: bool = True
+    note: Text | None = None
+
+    @model_validator(mode="after")
+    def valid_schedule(self):
+        if self.frequency == "harian":
+            self.run_day = None
+        elif not self.run_day:
+            raise ValueError("Hari wajib diisi untuk jadwal mingguan/bulanan")
+        return self
+
+
+SCHEDULE_FIELDS = "id,name,task_type,frequency,run_time,run_day,active,last_run_at,note,created_by,created_at,updated_at"
+
+
+@router.get("/schedules")
+async def list_schedules(request: Request, caller: Caller, headers: Headers, offset: Offset = 0, limit: Limit = 25,
+                         q: Annotated[str, Query(max_length=200)] = ""):
+    manager(caller)
+    params = {"select": SCHEDULE_FIELDS, "order": "created_at.desc,id.desc", "offset": offset, "limit": limit}
+    if q.strip():
+        params["or"] = "(" + ",".join(col + ".ilike." + pattern(q.strip()) for col in ("name", "task_type", "note")) + ")"
+    return await rest(request, headers, "GET", "schedules", params=params)
+
+
+@router.get("/schedules/{item_id}")
+async def detail_schedule(item_id: UUID, request: Request, caller: Caller, headers: Headers):
+    manager(caller)
+    rows = await rest(request, headers, "GET", "schedules", params={"id": f"eq.{item_id}", "select": SCHEDULE_FIELDS})
+    if not rows:
+        raise HTTPException(404, "Jadwal tidak ditemukan.")
+    return rows[0]
+
+
+@router.post("/schedules", status_code=201)
+async def create_schedule(body: Schedule, request: Request, caller: Caller, headers: Headers):
+    manager(caller)
+    payload = body.model_dump(mode="json")
+    return (await rest(request, {**headers, "Prefer": "return=representation"}, "POST", "schedules", json=payload))[0]
+
+
+@router.patch("/schedules/{item_id}")
+async def update_schedule(item_id: UUID, body: dict, request: Request, caller: Caller, headers: Headers):
+    manager(caller)
+    allowed = set(Schedule.model_fields.keys())
+    if not body or set(body) - allowed:
+        raise HTTPException(422, "Kolom perubahan tidak diizinkan.")
+    old = await detail_schedule(item_id, request, caller, headers)
+    try:
+        merged = Schedule.model_validate({**{k: old[k] for k in Schedule.model_fields}, **body})
+    except ValidationError:
+        raise HTTPException(422, "Nilai perubahan tidak valid.") from None
+    rows = await rest(request, {**headers, "Prefer": "return=representation"}, "PATCH", "schedules",
+                      params={"id": f"eq.{item_id}"}, json=merged.model_dump(mode="json", include=set(body)))
+    if not rows:
+        raise HTTPException(404, "Jadwal tidak ditemukan.")
+    return rows[0]
+
+
+@router.delete("/schedules/{item_id}")
+async def delete_schedule(item_id: UUID, request: Request, caller: Caller, headers: Headers):
+    manager(caller)
+    rows = await rest(request, {**headers, "Prefer": "return=representation"}, "DELETE", "schedules",
+                      params={"id": f"eq.{item_id}"})
+    if not rows:
+        raise HTTPException(404, "Jadwal tidak ditemukan.")
+    return {"ok": True}
+
+
+@router.post("/schedules/{item_id}/run")
+async def mark_schedule_run(item_id: UUID, request: Request, caller: Caller, headers: Headers):
+    manager(caller)
+    rows = await rest(request, {**headers, "Prefer": "return=representation"}, "PATCH", "schedules",
+                      params={"id": f"eq.{item_id}"}, json={"last_run_at": datetime.now(timezone.utc).isoformat()})
+    if not rows:
+        raise HTTPException(404, "Jadwal tidak ditemukan.")
+    return rows[0]
+
+
 @router.get("/dashboard/summary")
 async def summary(request: Request, caller: Caller, headers: Headers, days: Annotated[int, Query(ge=1, le=90)] = 7):
     horizon = expiry_warning_days()

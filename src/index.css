@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 @theme {
   --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
   --color-ink: #22312a;
@@ -8,13 +9,36 @@
   --color-alert: #c2410c;
   --color-line: #d3ded8;
   --color-kardus: #b08a5a;
+  --color-surface: #ffffff;
+  --color-surface-soft: #f7faf8;
 }
 html { font-size: 14px; scroll-behavior: smooth; }
 * { scrollbar-width: thin; scrollbar-color: rgb(34 49 42 / .22) transparent; }
 body { background: linear-gradient(135deg, #d5e3db 0%, #e9eeea 45%, #eee5d8 100%) fixed; color: var(--color-ink); font-family: var(--font-sans); }
+.dark {
+  --color-ink: #f1f6f4;
+  --color-teal: #5ec4a3;
+  --color-signal: #f5d06a;
+  --color-paper: #141d1a;
+  --color-alert: #fb7a7a;
+  --color-line: #3a4f47;
+  --color-kardus: #d4ad76;
+  --color-surface: #1b2925;
+  --color-surface-soft: #22332e;
+  color-scheme: dark;
+}
+.dark body, .dark { scrollbar-color: rgb(228 236 232 / .22) transparent; }
+.dark body { background: linear-gradient(135deg, #121c19 0%, #182421 45%, #1a2320 100%) fixed; color: var(--color-ink); }
+/* teks muted lebih terbaca saat mode gelap */
+.dark .text-ink\/45 { color: rgb(241 246 244 / .72) !important; }
+.dark .text-ink\/50 { color: rgb(241 246 244 / .75) !important; }
+.dark .text-ink\/55 { color: rgb(241 246 244 / .78) !important; }
+.dark .text-ink\/60 { color: rgb(241 246 244 / .82) !important; }
 :focus-visible { outline: 2px solid var(--color-teal); outline-offset: 2px; }
 @keyframes reveal { from { opacity: 0; transform: translateY(18px) scale(.98); } }
 .reveal { animation: reveal .6s cubic-bezier(.22, 1, .36, 1) backwards; }
+@keyframes toggle-pop { 0% { transform: scale(.5) rotate(-90deg); opacity: 0; } 60% { transform: scale(1.15) rotate(10deg); opacity: 1; } 100% { transform: scale(1) rotate(0deg); opacity: 1; } }
+.toggle-icon { animation: toggle-pop .35s cubic-bezier(.34,1.56,.64,1); }
 .reveal:nth-child(2) { animation-delay: .09s; }
 .reveal:nth-child(3) { animation-delay: .18s; }
 .reveal:nth-child(n+4) { animation-delay: .27s; }

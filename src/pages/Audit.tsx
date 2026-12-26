@@ -19,7 +19,7 @@ const RESULTS = {
   failed: { label: "Gagal", tone: "bad" },
 } as const;
 const pageSize = 25;
-const button = "rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold hover:border-teal disabled:opacity-40 disabled:hover:border-line";
+const button = "rounded-lg border border-line bg-surface px-3 py-2 text-sm font-semibold hover:border-teal disabled:opacity-40 disabled:hover:border-line";
 
 const result = (value: string) => RESULTS[value as keyof typeof RESULTS] ?? { label: value, tone: "mute" as const };
 // ID mentah tidak berguna bagi pembaca, jadi disembunyikan.
@@ -57,7 +57,7 @@ export default function Audit() {
     <div className="flex flex-wrap gap-2" role="group" aria-label="Saring hasil">
       {[["", "Semua"], ...Object.entries(RESULTS).map(([key, value]) => [key, value.label])].map(([key, label]) =>
         <button key={key} aria-pressed={query.result === key} onClick={() => setQuery({ result: key, page: 0 })}
-          className={`rounded-full px-4 py-2 text-sm font-semibold ${query.result === key ? "bg-ink text-white" : "border border-line bg-white"}`}>{label}</button>)}
+          className={`rounded-full px-4 py-2 text-sm font-semibold ${query.result === key ? "bg-ink text-white" : "border border-line bg-surface"}`}>{label}</button>)}
     </div>
     {loading ? <Skeleton variant="list" />
       : error ? <p role="alert" className="text-alert">{error}</p>
