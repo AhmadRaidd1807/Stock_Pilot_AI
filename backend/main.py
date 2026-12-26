@@ -1,5 +1,6 @@
 import os
 import re
+from decimal import Decimal
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -12,12 +13,22 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from .security import Caller, Headers, Profile, PROFILE_FIELDS, checked
-from backend import agent
-from .operations import router as operations_router
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints
 
-load_dotenv(Path(__file__).with_name(".env.local"))
+if __package__:  # lokal: dijalankan sebagai backend.main
+    from backend import agent
+    from .procurement import router as procurement_router
+    from .operations import router as operations_router
+    from .security import Caller, Headers, Profile, PROFILE_FIELDS, checked
+else:  # service Vercel dengan root "backend"
+    import agent
+    from procurement import router as procurement_router
+    from operations import router as operations_router
+    from security import Caller, Headers, Profile, PROFILE_FIELDS, checked
+
+# Isolated test processes may opt out; normal deployments keep the existing behavior.
+if os.getenv("STOCKPILOT_DISABLE_DOTENV") != "1":
+    load_dotenv(Path(__file__).with_name(".env.local"))
 class StaffAccount(BaseModel):
     model_config = ConfigDict(extra="forbid")
     full_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -39,11 +50,12 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="StockPilot AI", version="1.0", lifespan=lifespan)
 app.include_router(operations_router)
+app.include_router(procurement_router)
 frontend_origin = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173").strip().rstrip("/")
 local_origins = [f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (5173, 5174)]
 allowed_origins = local_origins if frontend_origin in local_origins else [frontend_origin]
 app.add_middleware(CORSMiddleware, allow_origins=allowed_origins,
-                   allow_methods=["GET", "POST", "PATCH"], allow_headers=["Authorization", "Content-Type"])
+                   allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type"])
 
 
 @app.exception_handler(RequestValidationError)
@@ -166,7 +178,8 @@ class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["approve", "reject"]
     note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
-    expected_total: float = Field(ge=0)
+    revision: int = Field(ge=0, strict=True)
+    expected_total: Decimal = Field(ge=0)
 
 
 def require(caller: Profile, *roles: str):
@@ -178,9 +191,9 @@ def database_result(response):
     """Teruskan pesan aturan bisnis dari fungsi database (raise exception)."""
     if response.is_error:
         body = response.json() if "json" in response.headers.get("content-type", "") else {}
-        if body.get("code") == "P0001":
+        if body.get("code") in ("P0001", "PT409"):
             raise HTTPException(409, body["message"])
-        raise HTTPException(502, "Database gagal memproses. Pastikan migration 004 sudah dijalankan.")
+        raise HTTPException(502, "Database gagal memproses. Periksa dependency RPC dan schema cache.")
     return response.json()
 
 
@@ -224,21 +237,13 @@ async def start_run(request: Request, caller: Caller, headers: Headers, body: In
     return {**run, **finished}
 
 
-@app.get("/api/v1/purchase-orders")
-async def purchase_orders(request: Request, caller: Caller, headers: Headers):
-    require(caller, "owner", "admin")
-    return database_result(await request.app.state.client.get("/rest/v1/purchase_orders", headers=headers, params={
-        "select": "id,code,status,reason,created_by_ai,created_at,decided_at,needs_review,review_note,decision_note,"
-                  "suppliers(name),purchase_order_items(id,qty,unit_cost,products(name,unit))",
-        "order": "created_at.desc", "limit": 100}))
-
-
 @app.post("/api/v1/purchase-orders/{po_id}/decision")
 async def decide(po_id: UUID, request: Request, caller: Caller, headers: Headers, body: Decision):
     require(caller, "owner")
-    outcome = database_result(await request.app.state.client.post("/rest/v1/rpc/decide_po", headers=headers, json={
-        "p_po": str(po_id), "p_approve": body.decision == "approve", "p_note": body.note,
-        "p_expected_total": body.expected_total}))
+    args = {"p_po": str(po_id), "p_approve": body.decision == "approve", "p_note": body.note,
+            "p_expected_total": str(body.expected_total), "p_revision": body.revision}
+    outcome = database_result(await request.app.state.client.post(
+        "/rest/v1/rpc/decide_po_reviewed", headers=headers, json=args))
     return {"outcome": outcome}
 
 

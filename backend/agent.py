@@ -3,6 +3,7 @@
 Tidak ada tool untuk menyetujui PO. Semua akses database memakai token pengguna, jadi RLS tetap berlaku.
 """
 import json
+from decimal import Decimal
 import math
 import os
 import re
@@ -60,7 +61,7 @@ def recommend(products, sold, on_order, horizon):
                  else "belum ada data penjualan, diisi sampai 2x stok minimum")
         result.append({
             "product_id": p["id"], "name": p["name"], "unit": p["unit"], "stock": stock, "min_stock": minimum,
-            "qty": max(qty, supplier["moq"] if supplier else 1), "unit_cost": float(p["buy_price"]),
+            "qty": max(qty, supplier["moq"] if supplier else 1), "unit_cost": str(p["buy_price"]),
             "supplier_id": p["supplier_id"], "supplier": supplier["name"] if supplier else None,
             "reason": f"{p['name']}: stok {stock}, minimum {minimum}, {basis}",
         })
@@ -102,14 +103,18 @@ class Toolbox:
 
     async def calculate_reorder_recommendation(self, horizon_days=7):
         horizon = _number(horizon_days, 1, 60, "horizon_days")
-        items = await self._get("purchase_order_items", order="id",
-                                select="product_id,qty,purchase_orders!inner(status)",
-                                **{"purchase_orders.status": "eq.draft"})
-        on_order = {}
+        items = await self._get("po_outstanding", order="id", select="product_id,remaining,proposed,awaiting_order")
+        on_order, proposed, awaiting = {}, {}, {}
         for row in items:
-            on_order[row["product_id"]] = on_order.get(row["product_id"], 0) + row["qty"]
+            pid = row["product_id"]
+            on_order[pid] = on_order.get(pid, 0) + row["remaining"]
+            proposed[pid] = proposed.get(pid, 0) + row["proposed"]
+            awaiting[pid] = awaiting.get(pid, 0) + row["awaiting_order"]
         self.recommendations = recommend(await self.get_inventory_status(), await self._sold(SALES_DAYS),
                                          on_order, horizon)
+        for rec in self.recommendations:
+            pid = rec["product_id"]
+            rec.update(on_order=on_order.get(pid, 0), proposed=proposed.get(pid, 0), awaiting_order=awaiting.get(pid, 0))
         return self.recommendations
 
     async def create_purchase_order_draft(self, product_ids=None):
@@ -120,7 +125,9 @@ class Toolbox:
             raise ToolError("Ada product_id di luar hasil rekomendasi.")
         groups, skipped = {}, []
         for item in [by_id[i] for i in (product_ids or by_id)]:
-            if item["supplier_id"]:
+            if item["proposed"] or item["awaiting_order"]:
+                skipped.append(f"{item['name']}: periksa PO yang masih draft atau belum dipesan")
+            elif item["supplier_id"]:
                 groups.setdefault(item["supplier_id"], []).append(item)
             else:
                 skipped.append(f"{item['name']}: belum punya supplier")
@@ -133,7 +140,7 @@ class Toolbox:
                 skipped.append(f"{items[0]['supplier']}: {response.json().get('message', 'gagal dibuat')}")
             else:
                 self.drafts.append({"code": response.json(), "supplier": items[0]["supplier"], "items": len(items),
-                                    "total": sum(i["qty"] * i["unit_cost"] for i in items)})
+                                    "total": str(sum(i["qty"] * Decimal(i["unit_cost"]) for i in items))})
         return {"drafts": self.drafts, "skipped": skipped, "status": "menunggu persetujuan Owner"}
 
     async def call(self, name, args):

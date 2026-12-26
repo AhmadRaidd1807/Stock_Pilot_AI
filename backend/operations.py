@@ -10,7 +10,10 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
-from .security import Caller, Headers
+if __package__:
+    from .security import Caller, Headers
+else:  # service Vercel dengan root "backend"
+    from security import Caller, Headers
 
 router = APIRouter(prefix="/api/v1")
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
@@ -98,6 +101,8 @@ async def rest(request, headers, method, path, **options):
         raise HTTPException(504, "Waktu tunggu database habis." + suffix)
     if code in ("PGRST000","PGRST001","PGRST002","PGRST003") or response.status_code == 503:
         raise HTTPException(503, "Layanan database atau pool koneksi Supabase belum tersedia." + suffix)
+    if code == "PT409":
+        raise HTTPException(409, "Kondisi PO telah berubah. Periksa status, sisa jumlah, dan riwayat penerimaan.")
     if code == "23505":
         raise HTTPException(409, "SKU, QR, atau identitas transaksi telah digunakan.")
     if code == "23503":
@@ -256,6 +261,91 @@ async def sale_detail(item_id: UUID, request: Request, caller: Caller, headers: 
     rows = await rest(request, headers, "GET", "sales", params={"id": f"eq.{item_id}", "select": "*,products(name,sku),product_batches(batch_code)"})
     if not rows:
         raise HTTPException(404, "Penjualan tidak ditemukan.")
+    return rows[0]
+
+
+class Schedule(Input):
+    name: Text
+    task_type: Text
+    frequency: Literal["harian", "mingguan", "bulanan"]
+    run_time: Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$")]
+    run_day: Text | None = None
+    active: bool = True
+    note: Text | None = None
+
+    @model_validator(mode="after")
+    def valid_schedule(self):
+        if self.frequency == "harian":
+            self.run_day = None
+        elif not self.run_day:
+            raise ValueError("Hari wajib diisi untuk jadwal mingguan/bulanan")
+        return self
+
+
+SCHEDULE_FIELDS = "id,name,task_type,frequency,run_time,run_day,active,last_run_at,note,created_by,created_at,updated_at"
+
+
+@router.get("/schedules")
+async def list_schedules(request: Request, caller: Caller, headers: Headers, offset: Offset = 0, limit: Limit = 25,
+                         q: Annotated[str, Query(max_length=200)] = ""):
+    manager(caller)
+    params = {"select": SCHEDULE_FIELDS, "order": "created_at.desc,id.desc", "offset": offset, "limit": limit}
+    if q.strip():
+        params["or"] = "(" + ",".join(col + ".ilike." + pattern(q.strip()) for col in ("name", "task_type", "note")) + ")"
+    return await rest(request, headers, "GET", "schedules", params=params)
+
+
+@router.get("/schedules/{item_id}")
+async def detail_schedule(item_id: UUID, request: Request, caller: Caller, headers: Headers):
+    manager(caller)
+    rows = await rest(request, headers, "GET", "schedules", params={"id": f"eq.{item_id}", "select": SCHEDULE_FIELDS})
+    if not rows:
+        raise HTTPException(404, "Jadwal tidak ditemukan.")
+    return rows[0]
+
+
+@router.post("/schedules", status_code=201)
+async def create_schedule(body: Schedule, request: Request, caller: Caller, headers: Headers):
+    manager(caller)
+    payload = body.model_dump(mode="json")
+    return (await rest(request, {**headers, "Prefer": "return=representation"}, "POST", "schedules", json=payload))[0]
+
+
+@router.patch("/schedules/{item_id}")
+async def update_schedule(item_id: UUID, body: dict, request: Request, caller: Caller, headers: Headers):
+    manager(caller)
+    allowed = set(Schedule.model_fields.keys())
+    if not body or set(body) - allowed:
+        raise HTTPException(422, "Kolom perubahan tidak diizinkan.")
+    old = await detail_schedule(item_id, request, caller, headers)
+    try:
+        merged = Schedule.model_validate({**{k: old[k] for k in Schedule.model_fields}, **body})
+    except ValidationError:
+        raise HTTPException(422, "Nilai perubahan tidak valid.") from None
+    rows = await rest(request, {**headers, "Prefer": "return=representation"}, "PATCH", "schedules",
+                      params={"id": f"eq.{item_id}"}, json=merged.model_dump(mode="json", include=set(body)))
+    if not rows:
+        raise HTTPException(404, "Jadwal tidak ditemukan.")
+    return rows[0]
+
+
+@router.delete("/schedules/{item_id}")
+async def delete_schedule(item_id: UUID, request: Request, caller: Caller, headers: Headers):
+    manager(caller)
+    rows = await rest(request, {**headers, "Prefer": "return=representation"}, "DELETE", "schedules",
+                      params={"id": f"eq.{item_id}"})
+    if not rows:
+        raise HTTPException(404, "Jadwal tidak ditemukan.")
+    return {"ok": True}
+
+
+@router.post("/schedules/{item_id}/run")
+async def mark_schedule_run(item_id: UUID, request: Request, caller: Caller, headers: Headers):
+    manager(caller)
+    rows = await rest(request, {**headers, "Prefer": "return=representation"}, "PATCH", "schedules",
+                      params={"id": f"eq.{item_id}"}, json={"last_run_at": datetime.now(timezone.utc).isoformat()})
+    if not rows:
+        raise HTTPException(404, "Jadwal tidak ditemukan.")
     return rows[0]
 
 

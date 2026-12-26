@@ -26,6 +26,7 @@ class AgentTest(unittest.TestCase):
                          LLM_API_KEY="test", LLM_MODEL="test-model", AGENT_MOCK="false", LLM_BASE_URL="https://llm.invalid")
         env.start()
         self.addCleanup(env.stop)
+        self.outstanding = []
         self.role, self.turns, self.rpc = "admin", [], []
         self.client = TestClient(app)
         self.client.__enter__()
@@ -46,14 +47,16 @@ class AgentTest(unittest.TestCase):
             return httpx.Response(200, json=[{"id": UID, "role": self.role, "full_name": "T", "created_at": "2026-01-01"}])
         if path == "products":
             return httpx.Response(200, json=[PRODUCT])
-        if path in ("sales", "purchase_order_items"):
+        if path == "po_outstanding":
+            return httpx.Response(200, json=self.outstanding)
+        if path == "sales":
             return httpx.Response(200, json=[])
         if path == "agent_runs":
             return httpx.Response(201, json=[{"id": RUN, "instruction": "x", "mode": "llm"}])
         self.rpc.append((path, json.loads(request.content)))
-        if path == "rpc/decide_po" and self.role != "owner":
+        if path == "rpc/decide_po_reviewed" and self.role != "owner":
             raise AssertionError("approval tidak boleh sampai ke database")
-        return httpx.Response(200, json="approved" if path == "rpc/decide_po" else "PO-1")
+        return httpx.Response(200, json="approved" if path == "rpc/decide_po_reviewed" else "PO-1")
 
     def start(self):
         return self.client.post("/api/v1/agent/runs", headers=self.headers, json={"instruction": "buat draft PO"})
@@ -70,6 +73,22 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(self.rpc, [("rpc/create_po_draft", {"p_run": RUN, "p_supplier": "s1", "p_reason": self.rpc[0][1]["p_reason"],
                                                              "p_items": [{"product_id": "p1", "qty": 35}]})])
 
+    def test_confirmed_supply_and_unplaced_orders(self):
+        def run():
+            self.turns = [
+                {"role":"assistant","tool_calls":[call("calculate_reorder_recommendation",{},1),
+                                                  call("create_purchase_order_draft",{},2)]},
+                {"role":"assistant","content":"Selesai."}]
+            return self.start().json()
+        self.outstanding = [{"product_id":"p1","remaining":10,"proposed":0,"awaiting_order":0}]
+        self.assertEqual(run()["status"],"waiting_approval")
+        self.assertEqual(self.rpc[0][1]["p_items"][0]["qty"],25)
+        for stage in ("proposed","awaiting_order"):
+            self.rpc.clear()
+            self.outstanding = [{"product_id":"p1","remaining":0,"proposed":0,"awaiting_order":0,stage:5}]
+            self.assertEqual(run()["status"],"completed")
+            self.assertFalse(self.rpc)
+
     def test_guards(self):
         self.turns = [
             {"role": "assistant", "tool_calls": [call("decide_po", {}, 1), call("create_purchase_order_draft", {}, 2),
@@ -85,7 +104,7 @@ class AgentTest(unittest.TestCase):
 
     def test_only_owner_decides(self):
         url = f"/api/v1/purchase-orders/{RUN}/decision"
-        body = {"decision": "approve", "expected_total": 1}
+        body = {"decision": "approve", "expected_total": 1, "revision": 0}
         for role in ("admin", "staf"):
             self.role = role
             self.assertEqual(self.client.post(url, headers=self.headers, json=body).status_code, 403)

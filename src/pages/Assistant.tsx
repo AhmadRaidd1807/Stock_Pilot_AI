@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Badge, Card, CardTitle } from "../components/ui";
+import { Badge, Card, CardTitle, ButtonSpinner } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 
 interface Run {
@@ -52,7 +52,7 @@ export default function Assistant() {
   function submit(event: FormEvent) { event.preventDefault(); void send(text); }
   const run = runs.find(r => r.id === selected) ?? runs[0];
 
-  return <div className="max-w-5xl space-y-5">
+  return <div className="space-y-5">
     <div><h1 className="text-2xl font-extrabold">Asisten AI</h1><p className="text-ink/60">Beri tugas soal stok. Pesanan hanya jadi kalau Owner menyetujui.</p></div>
     {mode === "simulasi" && <p className="rounded-lg bg-signal/20 p-3 text-sm">Mode simulasi: model AI tidak dipakai. Data dan draft PO tetap asli.</p>}
     {mode === null && <p className="rounded-lg bg-signal/20 p-3 text-sm">Agen belum dikonfigurasi. Isi LLM_API_KEY dan LLM_MODEL di backend.</p>}
@@ -64,7 +64,7 @@ export default function Assistant() {
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           {HINTS.map(hint => <button type="button" key={hint} disabled={busy} onClick={() => setText(hint)}
             className="rounded-lg border border-line px-3 py-2 text-left text-sm hover:border-teal">{hint}</button>)}
-          <button disabled={busy || !mode || text.trim().length < 3} className="rounded-lg bg-teal px-5 py-2.5 font-semibold text-white disabled:opacity-40 sm:ml-auto">{busy ? "Agen bekerja…" : "Jalankan"}</button>
+          <button disabled={busy || !mode || text.trim().length < 3} className="rounded-lg bg-teal px-5 py-2.5 font-semibold text-white disabled:opacity-40 sm:ml-auto">{busy ? <ButtonSpinner /> : "Jalankan"}</button>
         </div>
       </form>
       {error && <p role="alert" className="mt-3 text-sm text-alert">{error}</p>}
@@ -72,7 +72,7 @@ export default function Assistant() {
     {run && <div className="grid items-start gap-4 lg:grid-cols-3">
       <Card className="min-w-0 lg:col-span-2">
         <CardTitle title="Hasil" hint={run.instruction} right={<Badge tone={STATUS[run.status].tone}>{STATUS[run.status].label}</Badge>} />
-        <p className="whitespace-pre-wrap text-sm leading-relaxed">{run.answer || "Belum ada jawaban."}</p>
+        <p className="whitespace-pre-wrap text-sm leading-relaxed">{(run.answer || "Belum ada jawaban.").split("**").map((part, i) => i % 2 ? <strong key={i}>{part}</strong> : part)}</p>
         {run.status === "waiting_approval" && <Link to="/persetujuan" className="mt-4 inline-block rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white">Tinjau draft PO</Link>}
         {run.plan.length > 0 && <><h3 className="mt-5 text-sm font-bold">Rencana</h3><ol className="mt-1 list-decimal pl-5 text-sm">{run.plan.map((step, i) => <li key={i}>{step}</li>)}</ol></>}
         {run.steps.length > 0 && <><h3 className="mt-5 text-sm font-bold">Yang dijalankan</h3>
