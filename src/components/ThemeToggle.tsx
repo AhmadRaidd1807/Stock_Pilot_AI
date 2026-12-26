@@ -1,27 +1,24 @@
-import { useSyncExternalStore } from "react";
-// Semua tombol tema membaca class <html> yang sama, jadi selalu sinkron.
-const subscribe = (changed: () => void) => {
-  const observer = new MutationObserver(changed);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-  return () => observer.disconnect();
-};
+import { useTheme } from "../lib/theme";
 
-export default function ThemeToggle({ className = "", compact = false }: { className?: string; compact?: boolean }) {
-  const dark = useSyncExternalStore(subscribe, () => document.documentElement.classList.contains("dark"));
-  function toggle() {
-    const next = !dark;
-    const root = document.documentElement;
-    root.classList.add("theme-fade");
-    root.classList.toggle("dark", next);
-    window.setTimeout(() => root.classList.remove("theme-fade"), 450);
-    try { localStorage.setItem("theme", next ? "dark" : "light"); } catch { /* abaikan */ }
-  }
+const Sun = () => (
+  <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2 12h2.5M19.5 12H22M4.2 19.8 6 18M18 6l1.8-1.8"/></svg>
+);
+const Moon = () => (
+  <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3a7 7 0 1 0 11.5 11.5z"/></svg>
+);
+
+export default function ThemeToggle() {
+  const { theme, toggle } = useTheme();
+  const dark = theme === "dark";
   return (
-    <button type="button" onClick={toggle} aria-label={dark ? "Mode terang" : "Mode gelap"} className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium ${className}`}>
-      <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d={dark ? "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5" : "M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"} />
-      </svg>
-      <span className={compact ? "hidden sm:inline" : ""}>{dark ? "Mode terang" : "Mode gelap"}</span>
+    <button type="button" onClick={toggle} role="switch" aria-checked={dark} aria-label={dark ? "Matikan mode gelap" : "Aktifkan mode gelap"}
+      className={`group relative inline-flex h-8 w-[3.75rem] shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-all duration-500 ease-out active:scale-95 ${dark ? "border-teal/50 bg-teal/25 shadow-[inset_0_2px_6px_rgba(0,0,0,.2)]" : "border-line bg-ink/10 shadow-[inset_0_2px_6px_rgba(0,0,0,.06)] hover:bg-ink/15"}`}>
+      <span className={`inline-grid size-6 place-items-center rounded-full bg-surface text-ink shadow-md ring-1 ring-black/5 transition-all duration-500 ease-[cubic-bezier(.34,1.56,.64,1)] ${dark ? "translate-x-[1.85rem]" : "translate-x-0"}`}>
+        <span key={dark ? "moon" : "sun"} className="toggle-icon text-teal">
+          {dark ? <Moon /> : <Sun />}
+        </span>
+      </span>
+      <span className="sr-only">{dark ? "Mode gelap aktif" : "Mode terang aktif"}</span>
     </button>
   );
 }

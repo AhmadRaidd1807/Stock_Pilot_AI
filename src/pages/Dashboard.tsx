@@ -53,7 +53,7 @@ export default function Dashboard() {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-3xl font-extrabold">Dashboard</h1>
       <div className="flex gap-2 text-sm">
-        <select aria-label="Periode transaksi" value={days} onChange={e=>setDays(Number(e.target.value))} className="rounded-xl border border-white bg-white/70 px-3 py-2">
+        <select aria-label="Periode transaksi" value={days} onChange={e=>setDays(Number(e.target.value))} className="rounded-xl border border-line bg-surface/80 px-3 py-2 text-sm font-medium text-ink shadow-sm">
           {[7,30,90].map(d=><option key={d} value={d}>{d} hari terakhir</option>)}
         </select>
         <button onClick={()=>refresh(n=>n+1)} className="rounded-xl bg-teal px-4 py-2 font-semibold text-white">Muat ulang</button>
@@ -70,7 +70,7 @@ export default function Dashboard() {
                 ["Stok rendah", data.low, "text-kardus"],
                 ["Kedaluwarsa", data.expired, "text-alert"],
                 ["\u2264 " + data.expiry_days + " hari lagi", data.expiring, "text-kardus"],
-              ] as const).map(([label, value, color]) => <div key={label} className="rounded-xl bg-white/80 py-3">
+              ] as const).map(([label, value, color]) => <div key={label} className="rounded-xl bg-surface/80 py-3">
                 <p className={`text-3xl font-extrabold tabular-nums ${value ? color : "text-ink/30"}`}><CountUp value={value} /></p>
                 <p className="text-xs text-ink/60">{label}</p>
               </div>)}
@@ -114,7 +114,7 @@ export default function Dashboard() {
           <div className="reveal rounded-2xl bg-gradient-to-br from-teal to-ink p-6 text-white shadow-lg">
             <p className="text-xs font-semibold uppercase text-white/70">Jangan lupa</p>
             <p className="mt-1 text-xl font-bold">{data.low + data.empty ? `${data.low + data.empty} produk perlu dipesan ulang` : "Stok aman hari ini"}</p>
-            <Link to={manager ? "/asisten" : "/persediaan"} className="mt-4 inline-block rounded-full bg-white px-4 py-2 text-xs font-bold text-ink">
+            <Link to={manager ? "/asisten" : "/persediaan"} className="mt-4 inline-block rounded-full bg-surface px-4 py-2 text-xs font-bold text-ink">
               {manager ? "Buat draft pesanan" : "Cek persediaan"}
             </Link>
           </div>

@@ -2,18 +2,9 @@ import { useEffect, useState } from "react";
 import { Card, CardTitle, ButtonSpinner } from "../components/ui";
 import ThemeToggle from "../components/ThemeToggle";
 import { supportsPasskeys, supabase } from "../lib/supabase";
+import { biometricMethods as methods } from "../lib/device";
 
 type Passkey = { id: string; friendly_name?: string; created_at: string };
-
-// Web hanya bisa menebak jenis perangkat. Metode yang benar-benar dipakai ditentukan sistem HP/laptop.
-const ua = navigator.userAgent;
-// iPad di Safari terbaca sebagai Mac, bedanya layar sentuh.
-const isIpad = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
-const methods = /iPhone|iPod/.test(ua) ? ["Aktifkan Face ID"]
-  : isIpad ? ["Aktifkan Face ID / Touch ID"]
-  : /Macintosh/.test(ua) ? ["Aktifkan Touch ID"]
-  : /Android/.test(ua) ? ["Aktifkan sidik jari"]
-  : ["Aktifkan wajah (Windows Hello)", "Aktifkan sidik jari"];
 
 export default function Settings() {
   const [keys, setKeys] = useState<Passkey[]>([]);
@@ -61,7 +52,7 @@ export default function Settings() {
     <div className="">
       <h1 className="mb-5 text-2xl font-extrabold">Pengaturan</h1>
       <Card className="mb-5">
-        <CardTitle title="Tampilan" hint="Pilih mode terang atau gelap." right={<ThemeToggle className="border border-line bg-white/70" />} />
+        <CardTitle title="Tampilan" hint="Pilih mode terang atau gelap." right={<ThemeToggle />} />
       </Card>
       <Card>
         <CardTitle title="Face ID & biometrik" hint="Masuk pakai wajah, sidik jari, atau PIN perangkat." />

@@ -16,7 +16,7 @@ export function CountUp({ value }: { value: number }) {
   return <>{shown}</>;
 }
 // Popup: <dialog> bawaan browser, jadi Esc dan fokus sudah diurus.
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -27,7 +27,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   return (
     <dialog ref={ref} aria-label={title} onCancel={e => { e.preventDefault(); onClose(); }}
       onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
-      className="m-auto max-h-[90dvh] w-[min(42rem,calc(100%-2rem))] overflow-y-auto rounded-2xl border border-line bg-white p-0 text-ink shadow-2xl backdrop:bg-black/55">
+      className={`m-auto max-h-[90dvh] ${wide ? "w-[min(48rem,calc(100%-2rem))]" : "w-[min(42rem,calc(100%-2rem))]"} overflow-y-auto rounded-2xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-black/55`}>
       <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-5">
         <div className="mb-4 flex items-center justify-between gap-3">
           <h2 className="text-lg font-bold">{title}</h2>
@@ -39,7 +39,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   );
 }
 export const Card = ({ children, className = "" }: { children: ReactNode; className?: string }) =>
-  <section className={`reveal rounded-2xl border border-white/80 bg-white/65 p-5 shadow-lg shadow-ink/5 backdrop-blur ${className}`}>{children}</section>;
+  <section className={`reveal rounded-2xl border border-white/80 bg-surface/65 p-5 shadow-lg shadow-ink/5 backdrop-blur dark:border-line dark:bg-surface/90 ${className}`}>{children}</section>;
 export const CardTitle = ({ title, hint, right }: { title: string; hint?: string; right?: ReactNode }) =>
   <div className="mb-3 flex items-start justify-between gap-3"><div><h2 className="font-bold">{title}</h2>{hint && <p className="text-sm text-ink/55">{hint}</p>}</div>{right}</div>;
 const TONES = { ok: "bg-teal/12 text-teal", warn: "bg-signal/30 text-ink", bad: "bg-alert/12 text-alert", mute: "bg-ink/10 text-ink/60" };
