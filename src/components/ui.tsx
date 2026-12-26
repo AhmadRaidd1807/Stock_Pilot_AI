@@ -28,7 +28,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
     <dialog ref={ref} aria-label={title} onCancel={e => { e.preventDefault(); onClose(); }}
       onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
       className="m-auto max-h-[90dvh] w-[min(42rem,calc(100%-2rem))] overflow-y-auto rounded-2xl border border-line bg-white p-0 text-ink shadow-2xl backdrop:bg-black/55">
-      <div className="p-5">
+      <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-5">
         <div className="mb-4 flex items-center justify-between gap-3">
           <h2 className="text-lg font-bold">{title}</h2>
           <button type="button" onClick={onClose} aria-label="Tutup" className="rounded-full px-3 py-1 text-xl leading-none hover:bg-ink/10">×</button>

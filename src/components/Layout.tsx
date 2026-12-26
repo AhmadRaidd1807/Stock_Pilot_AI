@@ -113,7 +113,7 @@ export default function Layout() {
             <p className="text-sm text-ink/55">{new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <ThemeToggle className="border border-line bg-white/70" />
+            <ThemeToggle compact className="border border-line bg-white/70 max-sm:px-2.5" />
             <div className="grid size-10 place-items-center rounded-full bg-kardus text-sm font-bold text-white">{user.name.slice(0, 2).toUpperCase()}</div>
             <div className="text-sm leading-tight"><div className="font-semibold">{user.name}</div><div className="text-xs text-ink/55">{ROLE_LABEL[user.role]}</div></div>
           </div>

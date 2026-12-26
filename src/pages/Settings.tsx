@@ -7,9 +7,12 @@ type Passkey = { id: string; friendly_name?: string; created_at: string };
 
 // Web hanya bisa menebak jenis perangkat. Metode yang benar-benar dipakai ditentukan sistem HP/laptop.
 const ua = navigator.userAgent;
-const methods = /iPhone|iPad|iPod/.test(ua) ? ["Aktifkan Face ID"]
+// iPad di Safari terbaca sebagai Mac, bedanya layar sentuh.
+const isIpad = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+const methods = /iPhone|iPod/.test(ua) ? ["Aktifkan Face ID"]
+  : isIpad ? ["Aktifkan Face ID / Touch ID"]
   : /Macintosh/.test(ua) ? ["Aktifkan Touch ID"]
-  : /Android/.test(ua) ? ["Aktifkan pengenalan wajah", "Aktifkan sidik jari"]
+  : /Android/.test(ua) ? ["Aktifkan sidik jari"]
   : ["Aktifkan wajah (Windows Hello)", "Aktifkan sidik jari"];
 
 export default function Settings() {
@@ -68,8 +71,8 @@ export default function Settings() {
             <button onClick={() => updateKey(k.id)} disabled={busy} className="font-semibold text-alert">Hapus</button>
           </div>
         ))}
-        <div className="mt-2 flex flex-wrap gap-2">
-          {methods.map(label => <button key={label} onClick={() => updateKey()} disabled={!available || busy} className="min-w-56 rounded-lg bg-teal px-4 py-2 font-semibold text-white disabled:opacity-50">
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+          {methods.map(label => <button key={label} onClick={() => updateKey()} disabled={!available || busy} className="w-full rounded-lg sm:w-auto sm:min-w-56 bg-teal px-4 py-2 font-semibold text-white disabled:opacity-50">
             {busy ? <ButtonSpinner /> : label}
           </button>)}
         </div>

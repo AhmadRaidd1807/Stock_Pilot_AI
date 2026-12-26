@@ -49,7 +49,21 @@ button:active:not(:disabled) { transform: scale(.97); }
 html.theme-fade, html.theme-fade * { transition: background-color .35s ease, color .35s ease, border-color .35s ease !important; }
 
 /* HP */
+@keyframes sheet { from { transform: translateY(100%); } }
+@media (max-width: 639px) {
+  /* Filter memenuhi lebar layar */
+  .toolbar > *, .toolbar select, .toolbar input { flex: 1 1 100%; width: 100%; }
+  .toolbar label { display: flex; }
+  .toolbar label input { flex: 1; }
+  /* Popup jadi lembar dari bawah */
+  dialog { width: 100% !important; max-width: 100% !important; margin: auto 0 0 !important; max-height: 92dvh !important; border-radius: 1.25rem 1.25rem 0 0 !important; }
+  dialog[open] { animation: sheet .35s cubic-bezier(.22, 1, .36, 1); }
+  /* Tombol cukup besar untuk jempol */
+  main button, dialog button:not([aria-label="Tutup"]) { min-height: 2.5rem; }
+  table.stack { white-space: normal; }
+}
 @media (max-width: 767px) {
+  .page-in { min-width: 0; }
   input, select, textarea { font-size: 16px !important; max-width: 100%; } /* cegah zoom otomatis di iPhone */
   .stack thead { display: none; }
   .stack, .stack tbody, .stack tr { display: block; width: 100%; }
