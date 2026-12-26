@@ -1,9 +1,10 @@
 import { Skeleton } from "../components/ui";
+import ThemeToggle from "./ThemeToggle";
 import { useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supportsPasskeys } from "../lib/supabase";
-import { useTheme } from "../lib/theme";
+import { biometricName } from "../lib/device";
 import { Role } from "../lib/types";
 const ALL: Role[] = ["Owner", "Admin", "Staf"], OA: Role[] = ["Owner", "Admin"];
 export const NAV = [
@@ -48,27 +49,6 @@ const GROUPS: [string, string[]][] = [
 const Icon = ({ d }: { d: string }) => (
   <svg viewBox="0 0 24 24" className="size-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 );
-const Sun = () => (
-  <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2 12h2.5M19.5 12H22M4.2 19.8 6 18M18 6l1.8-1.8"/></svg>
-);
-const Moon = () => (
-  <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3a7 7 0 1 0 11.5 11.5z"/></svg>
-);
-const ThemeToggle = () => {
-  const { theme, toggle } = useTheme();
-  const dark = theme === "dark";
-  return (
-    <button type="button" onClick={toggle} role="switch" aria-checked={dark} aria-label={dark ? "Matikan mode gelap" : "Aktifkan mode gelap"}
-      className={`group relative inline-flex h-8 w-[3.75rem] shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-all duration-500 ease-out active:scale-95 ${dark ? "border-teal/50 bg-teal/25 shadow-[inset_0_2px_6px_rgba(0,0,0,.2)]" : "border-line bg-ink/10 shadow-[inset_0_2px_6px_rgba(0,0,0,.06)] hover:bg-ink/15"}`}>
-      <span className={`inline-grid size-6 place-items-center rounded-full bg-surface text-ink shadow-md ring-1 ring-black/5 transition-all duration-500 ease-[cubic-bezier(.34,1.56,.64,1)] ${dark ? "translate-x-[1.85rem]" : "translate-x-0"}`}>
-        <span key={dark ? "moon" : "sun"} className="toggle-icon text-teal">
-          {dark ? <Moon /> : <Sun />}
-        </span>
-      </span>
-      <span className="sr-only">{dark ? "Mode gelap aktif" : "Mode terang aktif"}</span>
-    </button>
-  );
-};
 // Ditanyakan sekali per perangkat setelah login
 function BiometricPrompt() {
   const navigate = useNavigate();
@@ -79,7 +59,7 @@ function BiometricPrompt() {
     <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-6 dark:bg-black/60">
       <div role="dialog" aria-modal="true" aria-labelledby="bio" className="w-full max-w-sm rounded-2xl bg-surface p-6 text-center shadow-2xl">
         <h2 id="bio" className="text-xl font-extrabold">Aktifkan biometrik?</h2>
-        <p className="mt-2 text-sm text-ink/70">Lain kali Anda bisa masuk pakai sidik jari, tanpa mengetik password.</p>
+        <p className="mt-2 text-sm text-ink/70">Lain kali Anda bisa masuk pakai {biometricName}, tanpa mengetik password.</p>
         <button onClick={() => { close(); navigate("/pengaturan"); }} className="mt-5 w-full rounded-lg bg-teal py-2.5 font-semibold text-white">Atur sekarang</button>
         <button onClick={close} className="mt-2 w-full py-2 text-sm font-semibold text-ink/60">Nanti saja</button>
       </div>
@@ -95,7 +75,7 @@ export default function Layout() {
   const current = NAV.find((n) => n.to === (pathname.toLowerCase().replace(/\/+$/, "") || "/"));
   if (!current || !current.roles.includes(user.role)) return <Navigate to="/" replace />;
   const link = (n: (typeof NAV)[number]) => (
-    <NavLink key={n.to} to={n.to} end onClick={() => setMenu(false)} className={({ isActive }) => `flex items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium ${isActive ? "bg-teal text-white shadow-md shadow-teal/30" : "text-ink/75 hover:bg-surface/80 dark:hover:bg-white/10"}`}>
+    <NavLink key={n.to} to={n.to} end onClick={() => setMenu(false)} className={({ isActive }) => `flex items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium transition-all duration-200 hover:translate-x-0.5 ${isActive ? "bg-teal text-white shadow-md shadow-teal/30" : "text-ink/75 hover:bg-surface/80 dark:hover:bg-white/10"}`}>
       <Icon d={ICONS[n.to]} />
       {n.label}
     </NavLink>
@@ -137,13 +117,13 @@ export default function Layout() {
             <p className="text-sm font-semibold text-teal">Selamat datang, {user.name}</p>
             <p className="text-sm text-ink/55">{new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="hidden md:block"><ThemeToggle /></div>
             <div className="grid size-10 place-items-center rounded-full bg-kardus text-sm font-bold text-white">{user.name.slice(0, 2).toUpperCase()}</div>
             <div className="text-sm leading-tight"><div className="font-semibold">{user.name}</div><div className="text-xs text-ink/55">{ROLE_LABEL[user.role]}</div></div>
           </div>
         </header>
-        <main className="px-4 pb-4 pt-6 md:px-8 md:pb-8 md:pt-7">{error && <p role="alert" className="mb-4 rounded-xl bg-alert/10 px-4 py-3 text-sm text-alert">{error}</p>}<Outlet /></main>
+        <main className="px-4 pb-4 pt-6 md:px-8 md:pb-8 md:pt-7">{error && <p role="alert" className="mb-4 rounded-xl bg-alert/10 px-4 py-3 text-sm text-alert">{error}</p>}<div key={pathname} className="page-in"><Outlet /></div></main>
         {supportsPasskeys && <BiometricPrompt />}
       </div>
     </div>

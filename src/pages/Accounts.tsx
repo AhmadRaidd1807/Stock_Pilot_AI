@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Card, CardTitle, Skeleton, ButtonSpinner } from "../components/ui";
+import { Card, CardTitle, Skeleton, ButtonSpinner, Modal } from "../components/ui";
 import { Account, accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 
@@ -16,6 +16,7 @@ export default function Accounts() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [adding, setAdding] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -36,6 +37,7 @@ export default function Accounts() {
     try {
       const outcome = await accountRequest<{ audit: "pending" | "recorded"; message?: string }>("/users", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(form).entries())) });
       form.reset();
+      setAdding(false);
       setMessage(outcome.audit === "recorded" ? "Akun staf dibuat dan tercatat di Audit Log." : outcome.message || "Akun dibuat. Audit belum terkonfirmasi.");
       setPage(0);
       setRevision(n => n + 1);
@@ -52,9 +54,12 @@ export default function Accounts() {
     finally { setSaving(false); }
   }
   return <div className="space-y-5">
-    <h1 className="text-2xl font-extrabold">Daftar akun</h1>
-    {user?.role === "Admin" && <Card>
-      <CardTitle title="Buat akun staf" />
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-2xl font-extrabold">Daftar akun</h1>
+      {user?.role === "Admin" && <button className={button + " bg-teal text-white"} onClick={() => { setMessage(""); setAdding(true); }}>Tambah akun staf</button>}
+    </div>
+    {message && !adding && <p role="status">{message}</p>}
+    {adding && <Modal title="Buat akun staf" onClose={() => { if (!saving) { setAdding(false); setMessage(""); } }}>
       <form onSubmit={submit} className="grid gap-3">
         <label>Nama lengkap<input name="full_name" required maxLength={120} className={field} /></label>
         <label>Email<input type="email" name="email" required className={field} /></label>
@@ -62,7 +67,7 @@ export default function Accounts() {
         <button disabled={saving} className={button + " bg-teal text-white"}>{saving ? <ButtonSpinner /> : "Buat akun staf"}</button>
       </form>
       {message && <p role="status" className="mt-2">{message}</p>}
-    </Card>}
+    </Modal>}
     <Card>
       <CardTitle title="Pengguna toko" right={<button className={button} onClick={() => setRevision(n => n + 1)}>Muat ulang</button>} />
       {loading ? <Skeleton variant="table" /> : error ? <p role="alert">{error}</p> : <>

@@ -133,7 +133,7 @@ export default function Reports() {
         </div>
       </div>
 
-      <Card className="flex flex-wrap items-end gap-3">
+      <Card className="toolbar flex flex-wrap items-end gap-3">
         <label className="block text-sm font-semibold"><span className="mb-1 block">Jenis laporan</span>
           <select value={type} onChange={(e) => setType(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
             {types.map((t) => <option key={t} value={t}>{t}</option>)}

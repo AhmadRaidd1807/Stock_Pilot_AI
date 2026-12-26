@@ -180,7 +180,7 @@ export default function Schedule() {
                 {j.note && <p className="mt-1 text-sm text-ink/55">{j.note}</p>}
                 <p className="mt-2 text-xs text-ink/45">Pelaksanaan terakhir dicatat: {j.lastRun}</p>
               </div>
-              {canEdit && <div className="flex shrink-0 flex-wrap gap-2">
+              {canEdit && <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                 <button onClick={() => void toggle(j.id)} className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm font-semibold">{j.active ? "Nonaktifkan" : "Aktifkan"}</button>
                 <button onClick={() => void markRun(j.id)} className="rounded-full bg-teal/10 px-3 py-1.5 text-sm font-semibold text-teal">Catat pelaksanaan</button>
                 <button onClick={() => setForm(j)} className="rounded-full bg-teal/10 px-3 py-1.5 text-sm font-semibold text-teal">Edit</button>
