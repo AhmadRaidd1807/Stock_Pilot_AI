@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { BarChart, Bar, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { accountRequest } from "../lib/accounts";
-import { Badge, Card, Skeleton } from "../components/ui";
+import { Badge, Card, ReloadButton, Skeleton } from "../components/ui";
 import { rupiah } from "../lib/format";
 import { useAuth } from "../lib/auth";
 interface Summary {
@@ -50,12 +50,12 @@ export default function Dashboard() {
   const manager = user?.role !== "Staf";
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-3xl font-extrabold">Dashboard</h1>
+      <h1 className="text-2xl font-extrabold sm:text-3xl">Dashboard</h1>
       <div className="flex gap-2 text-sm">
         <select aria-label="Periode transaksi" value={days} onChange={e=>setDays(Number(e.target.value))} className="rounded-xl border border-line bg-surface/80 px-3 py-2 text-sm font-medium text-ink shadow-sm">
           {[7,30,90].map(d=><option key={d} value={d}>{d} hari terakhir</option>)}
         </select>
-        <button onClick={()=>refresh(n=>n+1)} className="rounded-xl bg-teal px-4 py-2 font-semibold text-white">Muat ulang</button>
+        <ReloadButton onClick={()=>refresh(n=>n+1)} />
       </div>
     </div>
     {error ? <p role="alert" className="text-alert">{error}</p> : !data ? <Skeleton variant="dashboard" /> : <>

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Card, CardTitle, Skeleton, ButtonSpinner } from "../components/ui";
+import { Card, CardTitle, ReloadButton, Skeleton, ButtonSpinner } from "../components/ui";
 import { Account, accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 
@@ -52,7 +52,7 @@ export default function Accounts() {
     finally { setSaving(false); }
   }
   return <div className="space-y-5">
-    <h1 className="text-2xl font-extrabold">Daftar akun</h1>
+    <h1 className="text-2xl font-extrabold sm:text-3xl">Daftar akun</h1>
     {user?.role === "Admin" && <Card>
       <CardTitle title="Buat akun staf" />
       <form onSubmit={submit} className="grid gap-3">
@@ -64,7 +64,7 @@ export default function Accounts() {
       {message && <p role="status" className="mt-2">{message}</p>}
     </Card>}
     <Card>
-      <CardTitle title="Pengguna toko" right={<button className={button} onClick={() => setRevision(n => n + 1)}>Muat ulang</button>} />
+      <CardTitle title="Pengguna toko" right={<ReloadButton onClick={() => setRevision(n => n + 1)} />} />
       {loading ? <Skeleton variant="table" /> : error ? <p role="alert">{error}</p> : <>
         <table className="stack w-full text-left text-sm"><thead><tr><th>Nama</th><th>Peran</th><th>Terdaftar</th>{user?.role === "Admin" && <th>Audit</th>}</tr></thead>
           <tbody>{rows.slice(0, pageSize).map(row => <tr key={row.id} className="border-t border-line">

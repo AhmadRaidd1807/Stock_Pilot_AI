@@ -123,7 +123,7 @@ export default function Layout() {
           })}
         </nav>
         <div className="mt-auto space-y-1">
-          <button onClick={logout} className="flex w-full shrink-0 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-alert hover:bg-alert/10">
+          <button onClick={logout} className="flex w-full shrink-0 items-center gap-3 rounded-xl bg-[#c62828] px-3 py-2.5 text-sm font-semibold text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#b71c1c] hover:shadow-md active:translate-y-0 dark:bg-[#dc2626] dark:hover:bg-[#b91c1c]">
             <Icon d="M9 21H5V3h4M16 17l5-5-5-5M21 12H9" />
             Keluar
           </button>

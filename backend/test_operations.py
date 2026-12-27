@@ -20,8 +20,11 @@ class OperationsTest(unittest.TestCase):
         app.dependency_overrides[current_profile] = lambda: Profile(id=UID, role=self.role, full_name="QA", created_at="")
         app.dependency_overrides[caller_headers] = lambda: {"Authorization": "Bearer fixture", "apikey": "public"}
         self.addCleanup(app.dependency_overrides.clear)
-        self.enterContext(patch.dict(os.environ, SUPABASE_URL="https://test.invalid", SUPABASE_ANON_KEY="public-test"))
-        self.client = self.enterContext(TestClient(app))
+        env = patch.dict(os.environ, SUPABASE_URL="https://test.invalid", SUPABASE_ANON_KEY="public-test")
+        env.start()
+        self.addCleanup(env.stop)
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
         app.state.client = httpx.AsyncClient(base_url="https://fixture.invalid", transport=httpx.MockTransport(self.upstream))
 
     def upstream(self, req):

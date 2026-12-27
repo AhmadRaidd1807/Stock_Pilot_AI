@@ -170,3 +170,11 @@ create policy poi_write on purchase_order_items for all to authenticated
 
 create policy audit_read on audit_logs for select to authenticated using (public.is_manager());
 revoke insert, update, delete on audit_logs from authenticated, anon;
+
+-- Grants eksplisit: project Supabase baru tidak selalu memberi SELECT otomatis ke authenticated.
+revoke all on profiles, suppliers, products, product_batches, stock_movements, sales,
+  purchase_orders, purchase_order_items, audit_logs from anon;
+grant select on profiles, suppliers, products, product_batches, stock_movements, sales,
+  purchase_orders, purchase_order_items, audit_logs to authenticated;
+grant insert, update on purchase_orders, purchase_order_items to authenticated;
+grant usage, select on sequence po_seq to authenticated;

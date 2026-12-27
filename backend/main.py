@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 from contextlib import asynccontextmanager
@@ -24,6 +25,7 @@ else:  # service Vercel dengan root "backend"
     from security import Caller, Headers, Profile, PROFILE_FIELDS, checked
 
 load_dotenv(Path(__file__).with_name(".env.local"))
+print("StockPilot AI mode:", agent.mode() or "simulasi", flush=True)
 class StaffAccount(BaseModel):
     model_config = ConfigDict(extra="forbid")
     full_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -37,7 +39,7 @@ async def lifespan(app: FastAPI):
     local_api = re.fullmatch(r"http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}", url)
     if not (url.startswith("https://") or local_api) or not os.getenv("SUPABASE_ANON_KEY"):
         raise RuntimeError("Periksa konfigurasi Supabase backend.")
-    async with httpx.AsyncClient(base_url=url, timeout=12) as client, httpx.AsyncClient(timeout=45) as llm:
+    async with httpx.AsyncClient(base_url=url, timeout=12) as client, httpx.AsyncClient(timeout=90) as llm:
         app.state.client = client
         app.state.llm = llm
         yield
@@ -219,6 +221,7 @@ async def start_run(request: Request, caller: Caller, headers: Headers, body: In
             answer = await agent.run_simulation(box, body.instruction)
         status = "waiting_approval" if box.drafts else "completed"
     except (agent.ToolError, httpx.RequestError, KeyError, IndexError, ValueError) as error:
+        logging.getLogger(__name__).exception("Gagal menjalankan agen AI")
         status = "failed"
         answer = str(error) if isinstance(error, agent.ToolError) else "Layanan AI atau database tidak merespons."
         if box.drafts:

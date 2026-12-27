@@ -34,7 +34,10 @@ body { background: linear-gradient(135deg, #d5e3db 0%, #e9eeea 45%, #eee5d8 100%
 .dark .text-ink\/50 { color: rgb(241 246 244 / .75) !important; }
 .dark .text-ink\/55 { color: rgb(241 246 244 / .78) !important; }
 .dark .text-ink\/60 { color: rgb(241 246 244 / .82) !important; }
-:focus-visible { outline: 2px solid var(--color-teal); outline-offset: 2px; }
+.dark .text-ink\/65 { color: rgb(241 246 244 / .84) !important; }
+.dark .text-ink\/70 { color: rgb(241 246 244 / .86) !important; }
+.dark .text-ink\/75 { color: rgb(241 246 244 / .88) !important; }
+@layer base { :focus-visible { outline: 2px solid var(--color-teal); outline-offset: 2px; } }
 @keyframes reveal { from { opacity: 0; transform: translateY(18px) scale(.98); } }
 .reveal { animation: reveal .6s cubic-bezier(.22, 1, .36, 1) backwards; }
 @keyframes toggle-pop { 0% { transform: scale(.5) rotate(-90deg); opacity: 0; } 60% { transform: scale(1.15) rotate(10deg); opacity: 1; } 100% { transform: scale(1) rotate(0deg); opacity: 1; } }

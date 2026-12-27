@@ -117,7 +117,7 @@ export default function Reports() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold">Laporan</h1>
+          <h1 className="text-2xl font-extrabold sm:text-3xl">Laporan</h1>
           <p className="text-sm text-ink/60">Ringkasan penjualan, stok, dan pergerakan untuk membantu keputusan operasional toko.</p>
         </div>
         <div className="flex flex-wrap gap-2">

@@ -2,7 +2,7 @@ import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { rupiah } from "../lib/format";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
-import { Badge, Card, Modal, Skeleton, ButtonSpinner } from "../components/ui";
+import { Badge, Card, Modal, ReloadButton, Skeleton, ButtonSpinner } from "../components/ui";
 
 type Module = "products" | "suppliers" | "batches" | "stock-movements" | "sales";
 type Row = Record<string, unknown> & { id: string };
@@ -67,8 +67,8 @@ export default function Operations({module}:{module:Module}){
  if(tx){body.request_id=key;if(!window.confirm("Catat "+form.qty+" unit untuk produk yang dipilih?"))return;}
  save(true);message("");try{await accountRequest("/"+module+(id?"/"+id:""),{method:id?"PATCH":"POST",body:JSON.stringify(body)});setForm(null);show(null);message("Data berhasil disimpan.");refresh(n=>n+1)}catch(e){message(e instanceof Error?e.message:"Gagal menyimpan.")}finally{save(false)}}
  return <div className="space-y-4">
- <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-extrabold">{cfg.title}</h1>
-  <div className="flex gap-2"><button className={ghost} onClick={()=>refresh(n=>n+1)}><Icon name="reload"/>Muat ulang</button>{(manager||tx)&&<button className={primary} onClick={()=>open()}><Icon name="add"/>Tambah</button>}</div></div>
+ <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-extrabold sm:text-3xl">{cfg.title}</h1>
+  <div className="flex items-center gap-2"><ReloadButton onClick={()=>refresh(n=>n+1)} />{(manager||tx)&&<button className={primary} onClick={()=>open()}><Icon name="add"/>Tambah</button>}</div></div>
  <Card className="flex flex-wrap items-center gap-3 py-3"><input className={ctl} aria-label="Cari" placeholder="Cari…" value={query.q??""} onChange={e=>filter("q",e.target.value)}/>
  {module==="products"&&<><input className={ctl} placeholder="Kategori" aria-label="Kategori" onChange={e=>filter("category",e.target.value)}/><select className={ctl} aria-label="Kondisi stok" onChange={e=>filter("stock_status",e.target.value)}>{["","aman","rendah","habis"].map(i=><option key={i} value={i}>{words[i]??"Semua kondisi"}</option>)}</select><Picker source="suppliers" value={query.supplier_id??""} onChange={v=>filter("supplier_id",v)}/></>}
  {module==="suppliers"&&<input type="number" min="0" className={ctl} placeholder="Maks. lead time" aria-label="Maksimum lead time" onChange={e=>filter("max_lead_days",e.target.value)}/>}

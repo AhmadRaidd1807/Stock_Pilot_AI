@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { accountRequest } from "../lib/accounts";
-import { Badge, Card, Skeleton } from "../components/ui";
+import { Badge, Card, ReloadButton, Skeleton } from "../components/ui";
 
 interface AuditRow {
   id: number;
@@ -51,8 +51,8 @@ export default function Audit() {
 
   return <div className="space-y-5">
     <div className="flex flex-wrap items-end justify-between gap-3">
-      <div><h1 className="text-2xl font-extrabold">Audit Log</h1><p className="text-ink/60">Siapa melakukan apa di toko, dan hasilnya.</p></div>
-      <button className={button} onClick={() => setQuery({ ...query })}>Muat ulang</button>
+      <div><h1 className="text-2xl font-extrabold sm:text-3xl">Audit Log</h1><p className="text-ink/60">Siapa melakukan apa di toko, dan hasilnya.</p></div>
+      <ReloadButton onClick={() => setQuery({ ...query })} />
     </div>
     <div className="flex flex-wrap gap-2" role="group" aria-label="Saring hasil">
       {[["", "Semua"], ...Object.entries(RESULTS).map(([key, value]) => [key, value.label])].map(([key, label]) =>

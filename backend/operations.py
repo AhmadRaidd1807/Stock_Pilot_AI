@@ -94,7 +94,8 @@ async def rest(request, headers, method, path, **options):
     if code in ("PGRST200", "PGRST201", "PGRST203", "PGRST204", "42703"):
         raise HTTPException(502, f"Kontrak kolom, relasi atau RPC untuk {path} tidak cocok dengan schema." + suffix)
     if code == "42501" or response.status_code == 403:
-        raise HTTPException(403, "Akses database ditolak. Periksa role, grants dan RLS." + suffix)
+        raise HTTPException(403, "Akses database ditolak pada " + path +
+                            ". Jalankan supabase/migrations/008_grants.sql di Supabase SQL Editor untuk memperbaiki GRANT peran authenticated." + suffix)
     if response.status_code == 401:
         raise HTTPException(401, "Supabase menolak autentikasi permintaan." + suffix)
     if code == "57014" or response.status_code == 504:

@@ -14,5 +14,12 @@ export default defineConfig(({ mode }) => {
       if (role === "service_role") throw new Error("Service role key ditemukan dalam konfigurasi frontend.");
     }
   }
-  return { plugins: [react(), tailwindcss()] };
+  return {
+    plugins: [react(), tailwindcss()],
+    server: {
+      proxy: {
+        "/api": { target: "http://127.0.0.1:8000", changeOrigin: true },
+      },
+    },
+  };
 });

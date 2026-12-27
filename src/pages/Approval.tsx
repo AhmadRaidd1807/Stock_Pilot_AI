@@ -50,7 +50,7 @@ export default function Approval() {
 
   const list = orders.filter(o => o.status === tab);
   return <div className="space-y-5">
-    <div><h1 className="text-2xl font-extrabold">Persetujuan PO</h1><p className="text-ink/60">{isOwner ? "Periksa isi draft, lalu setujui atau tolak." : "Hanya Owner yang dapat menyetujui atau menolak."}</p></div>
+    <div><h1 className="text-2xl font-extrabold sm:text-3xl">Persetujuan PO</h1><p className="text-ink/60">{isOwner ? "Periksa isi draft, lalu setujui atau tolak." : "Hanya Owner yang dapat menyetujui atau menolak."}</p></div>
     <div className="flex flex-wrap gap-2">{TABS.map(([key, label]) => <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}
       className={`rounded-full px-4 py-2 text-sm font-semibold ${tab === key ? "bg-ink text-white" : "border border-line bg-surface"}`}>{label} ({orders.filter(o => o.status === key).length})</button>)}</div>
     {message && <p role="status" className="rounded-lg bg-signal/20 p-3 text-sm">{message}</p>}
