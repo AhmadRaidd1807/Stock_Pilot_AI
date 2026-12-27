@@ -28,6 +28,18 @@ class OperationsTest(unittest.TestCase):
         self.calls.append(req)
         self.assertEqual(req.headers["apikey"], "public")
         self.assertEqual(req.headers["Authorization"], "Bearer fixture")
+        if self.status == 200 and req.url.path.endswith("/rpc/inventory_summary") and self.rows == []:
+            return httpx.Response(200, json={"sku": 0, "low": 0, "empty": 0, "value": None,
+                "expiry_days": 30, "expiring": 0, "expired": 0, "units": 0, "revenue": None,
+                "attention": [], "activities": [], "trend": []})
+        if self.status == 200 and req.url.path.endswith(("/rpc/manager_product_financials", "/rpc/manager_sales_financials")):
+            payload = json.loads(req.content)
+            is_product = req.url.path.endswith("/manager_product_financials")
+            id_key, price_key = ("product_id", "buy_price") if is_product else ("sale_id", "unit_price")
+            source = self.rows if isinstance(self.rows, list) else []
+            lookup = {str(row.get("id")): row for row in source if isinstance(row, dict)}
+            return httpx.Response(200, json=[{id_key: item, price_key: lookup.get(item, {}).get(price_key, "0")}
+                                             for item in payload["p_ids"]])
         return httpx.Response(self.status, json=self.rows)
 
     def post(self, path, body):
@@ -87,8 +99,36 @@ class OperationsTest(unittest.TestCase):
         self.assertEqual(self.calls[-1].url.path,"/rest/v1/rpc/inventory_summary")
         self.status=503
         self.assertEqual(self.client.get("/api/v1/dashboard/summary").status_code,503)
+    def test_staff_product_read_filters_cost(self):
+        self.role = "staf"
+        self.rows = [{"id": UID, "stock": 7, "buy_price": "30.00"}]
+        for path in ("products", "products/" + UID):
+            response = self.client.get("/api/v1/" + path)
+            data = response.json()
+            row = data[0] if isinstance(data, list) else data
+            self.assertEqual(row["stock"], 7)
+            self.assertNotIn("buy_price", row)
+            self.assertNotIn("buy_price", self.calls[-1].url.params["select"])
+
+    def test_sales_financial_fields_by_role(self):
+        self.rows = [{"id": UID, "qty": 2, "unit_price": "50.00"}]
+        for role in ("owner", "admin"):
+            self.role = role
+            response = self.client.get("/api/v1/sales")
+            self.assertEqual(response.json()[0]["unit_price"], "50.00")
+        self.role = "staf"
+        response = self.client.get("/api/v1/sales")
+        self.assertNotIn("unit_price", response.json()[0])
+        self.assertNotIn("*", self.calls[-1].url.params["select"])
+        response = self.client.get("/api/v1/sales/" + UID)
+        self.assertNotIn("unit_price", response.json()[0] if isinstance(response.json(), list) else response.json())
+        self.assertNotIn("*", self.calls[-1].url.params["select"])
+        sale = {"product_id": UID, "request_id": UID, "qty": 1,
+                "unit_price": "2.30", "sold_on": "2026-12-24"}
+        self.assertEqual(self.post("sales", sale).status_code, 200)
+
     def test_dependency_errors(self):
-        routes = {"dashboard/summary": "rpc/inventory_summary", "products": "inventory_products",
+        routes = {"dashboard/summary": "rpc/inventory_summary", "products": "inventory_products_operational",
                   "suppliers": "inventory_suppliers", "batches": "inventory_batches",
                   "stock-movements": "stock_movements", "sales": "sales"}
         for route, dependency in routes.items():

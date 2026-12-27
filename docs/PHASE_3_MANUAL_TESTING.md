@@ -21,7 +21,7 @@ Langkah berikut hanya untuk instance Supabase lokal kosong yang dapat dibuang. J
 
 ```powershell
 $testPort = 54322
-$files = @('001_schema.sql','002_readonly_profiles.sql','003_staff_creation_audit.sql','004_agent_approval.sql','005_inventory_integrity.sql','006_inventory_summary.sql','007_schedules.sql')
+$files = @('001_schema.sql','002_readonly_profiles.sql','003_staff_creation_audit.sql','004_agent_approval.sql','005_inventory_integrity.sql','006_inventory_summary.sql','007_schedule.sql')
 foreach ($name in $files) {
   psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $testPort -U postgres -d postgres -f "supabase/migrations/$name"
   if ($LASTEXITCODE -ne 0) { throw "Gagal pada $name; berhenti." }

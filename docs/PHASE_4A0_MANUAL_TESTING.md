@@ -1,0 +1,3 @@
+# Phase 4A.0 manual testing
+
+Use isolated staging and approved Owner, Admin and Staff accounts; never share tokens or passwords. Verify staff stock and sales entry; ensure product cost and sales history price are absent from staff API responses and CSV. Verify owner/admin retain necessary prices. Test direct PostgREST explicit columns, SELECT *, nesting, views and RPCs separately for each role and anonymous access. Current reported database grants permit staff access to sensitive columns, so denial must not be claimed before implementing and validating a database fix. The read-only checks report grants and policies, not actual role isolation.

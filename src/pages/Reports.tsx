@@ -1,223 +1,263 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Badge, Card, CardTitle, Modal, Skeleton } from "../components/ui";
+import { Badge, Card, CardTitle, Modal } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 import { rupiah } from "../lib/format";
+import { analyticsReason, customReportRange, jakartaDate, loadReportPages, periodRange, reportCsv, reportPrint, reportResources, type ReportPage, type ReportRow } from "../lib/reporting";
 
-type Row = Record<string, unknown> & { id?: string };
-type Preset = { id: string; name: string; type: string; period: string; note: string };
+type Preset = { id:string; name:string; type:string; period:string; note:string };
+type Product = ReportRow & { sku?:string; name?:string; category?:string|null; supplier_id?:string|null; unit?:string; stock?:number; min_stock?:number };
+type AnalyticsItem = { product_id:string; sku:string; name:string; unit:string; inventory:{stock:number;min_stock:number};
+  expiry:{expired_qty:number;within_7_qty:number;within_14_qty:number;within_30_qty:number;current_cost_value_at_risk?:string|null};
+  risk:{category:string;score:number|null}; forecast:{daily:string|null;total:string|null;horizon_days:number};
+  quality_details:{recording_coverage:string;forecast_reason:string;recommendation_reason:string};
+  procurement?:{recommended_quantity:number|null;ordered_remaining:number} };
+type AnalyticsPage = {items:AnalyticsItem[];has_more:boolean;total_products:number};
+type LeadTime = {count:number;average_days:string|null;median_days:string|null};
+type SupplierObservation = { supplier_id:string|null; orders:number; observed_lead_time:{
+  first:LeadTime;complete:LeadTime;partially_received_orders:number;incomplete_timestamps:number} };
+type ProcurementReport = {created_from:string;created_through:string;suppliers:SupplierObservation[];products:{product_id:string;draft_qty:number;approved_unordered_qty:number;ordered_remaining_qty:number;received_qty:number}[]};
 
-const STORAGE = "stockpilot.report-presets";
-const TYPES = ["Ringkasan penjualan", "Stok rendah", "Pergerakan stok", "Nilai persediaan"];
-const PERIODS = [
-  { value: "7", label: "7 hari" },
-  { value: "30", label: "30 hari" },
-  { value: "90", label: "90 hari" },
-  { value: "all", label: "Semua" },
-];
+const STORAGE="stockpilot.report-presets";
+const INVENTORY="Persediaan"; const REVENUE="Pendapatan tercatat";
+const EXPIRY="Kedaluwarsa"; const RISK="Risiko persediaan"; const FORECAST="Perkiraan penjualan";
+const RECOMMEND="Rekomendasi pengadaan"; const PROCUREMENT="Pengadaan"; const SUPPLIERS="Pemasok";
+const TYPES=["Ringkasan penjualan",INVENTORY,REVENUE,"Stok rendah","Pergerakan stok","Nilai persediaan",EXPIRY,RISK,FORECAST,RECOMMEND,PROCUREMENT,SUPPLIERS];
+const MANAGER_TYPES=new Set(["Nilai persediaan",REVENUE,RECOMMEND,PROCUREMENT]);
+const RISK_LABELS:Record<string,string>={critical:"Kritis",high:"Tinggi",medium:"Sedang",low:"Rendah",unknown:"Belum diketahui"};
+const ANALYTICS_TYPES=new Set([EXPIRY,RISK,FORECAST,RECOMMEND]);
+const PERIODS=[{value:"7",label:"7 hari"},{value:"14",label:"14 hari"},{value:"30",label:"30 hari"},{value:"60",label:"60 hari"},{value:"90",label:"90 hari"},{value:"all",label:"Semua"},{value:"custom",label:"Tanggal khusus"}];
 
-function loadPresets(): Preset[] {
-  try { const raw = localStorage.getItem(STORAGE); if (raw) return JSON.parse(raw) as Preset[]; } catch { /* abaikan */ }
-  return [{ id: "p1", name: "Stok kritis mingguan", type: "Stok rendah", period: "7", note: "Pantau produk yang perlu di-restock." }];
+function loadPresets():Preset[] {
+  try { const raw=localStorage.getItem(STORAGE); if(raw) return JSON.parse(raw) as Preset[]; } catch { /* use default */ }
+  return [{id:"p1",name:"Stok kritis mingguan",type:"Stok rendah",period:"7",note:"Pantau produk yang perlu di-restock."}];
 }
-function savePresets(items: Preset[]) { try { localStorage.setItem(STORAGE, JSON.stringify(items)); } catch { /* abaikan */ } }
-
-function inPeriod(dateValue: unknown, period: string) {
-  if (period === "all") return true;
-  const d = new Date(String(dateValue ?? ""));
-  if (Number.isNaN(d.getTime())) return true;
-  const days = Number(period);
-  const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - days);
-  return d >= cutoff;
+function savePresets(items:Preset[]) { try {localStorage.setItem(STORAGE,JSON.stringify(items));} catch { /* unavailable */ } }
+function money(value:unknown):number|null {
+  if ((typeof value!=="number" && typeof value!=="string") || (typeof value==="string" && !value.trim())) return null;
+  const number=Number(value); return Number.isFinite(number) && number>=0 ? number : null;
 }
-
-function toCsv(rows: Record<string, unknown>[]) {
-  if (!rows.length) return "";
-  const cols = Object.keys(rows[0]);
-  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  return [cols.join(","), ...rows.map((r) => cols.map((c) => esc(r[c])).join(","))].join("\n");
+function reportCell(key:string,value:unknown):string {
+  if(value===null || value===undefined) return "Tidak tersedia";
+  return key.includes("harga") || key==="total" || key.startsWith("nilai") ? rupiah(Number(value)) : String(value);
 }
-function download(name: string, rows: Record<string, unknown>[]) {
-  const blob = new Blob([toCsv(rows)], { type: "text/csv;charset=utf-8;" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(a.href);
+function saveCsv(name:string,rows:Record<string,unknown>[]) {
+  const url=URL.createObjectURL(new Blob(["\ufeff",reportCsv(rows)],{type:"text/csv;charset=utf-8;"}));
+  const a=document.createElement("a"); a.href=url; a.download=name; a.click(); URL.revokeObjectURL(url);
+}
+async function loadAnalytics(signal:AbortSignal, params:URLSearchParams):Promise<AnalyticsItem[]> {
+  const items:AnalyticsItem[]=[]; const ids=new Set<string>(); let total:number|undefined;
+  for(let offset=0;offset<250;offset+=50) {
+    signal.throwIfAborted();
+    const query=new URLSearchParams(params);
+    query.set("limit","50"); query.set("offset",String(offset));
+    const page=await accountRequest<AnalyticsPage>("/analytics/products?"+query,{signal});
+    signal.throwIfAborted();
+    if(!Array.isArray(page.items) || !Number.isInteger(page.total_products) || page.total_products<offset) throw new Error("Halaman analitik tidak valid.");
+    if(page.total_products>250) throw new Error("Hasil melebihi 250 produk. Tambahkan filter untuk mendapat ekspor lengkap.");
+    if(total!==undefined && total!==page.total_products) throw new Error("Jumlah produk berubah. Muat ulang laporan.");
+    total=page.total_products;
+    if(page.items.length!==Math.min(50,total-offset) || page.has_more!==(offset+50<total)) throw new Error("Halaman analitik tidak lengkap.");
+    for(const row of page.items) {
+      if(!row.product_id || ids.has(row.product_id)) throw new Error("Produk analitik duplikat. Muat ulang laporan.");
+      ids.add(row.product_id); items.push(row);
+    }
+    if(!page.has_more) return items;
+  }
+  throw new Error("Laporan analitik belum tersedia untuk katalog yang melebihi 250 produk.");
 }
 
 export default function Reports() {
-  const {user} = useAuth();
-  const showCost = user?.role === "Owner" || user?.role === "Admin";
-  const types = TYPES.filter(t => showCost || t !== "Nilai persediaan");
-  const [period, setPeriod] = useState("30");
-  const [type, setType] = useState(TYPES[0]);
-  const [products, setProducts] = useState<Row[]>([]);
-  const [sales, setSales] = useState<Row[]>([]);
-  const [movements, setMovements] = useState<Row[]>([]);
-  const [attempt, setAttempt] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [presets, setPresets] = useState<Preset[]>(loadPresets);
-  const [form, setForm] = useState<Preset | null>(null);
+  const {user}=useAuth(); const showCost=user?.role==="Owner" || user?.role==="Admin";
+  const types=TYPES.filter(item=>showCost || !MANAGER_TYPES.has(item));
+  const accessKey=user?`${user.id}:${user.role}`:"";
+  const [type,setType]=useState(TYPES[0]); const [period,setPeriod]=useState("30");
+  const initialRange=periodRange("30",new Date(Date.now()-86400000));
+  const [customStart,setCustomStart]=useState(initialRange.start ?? ""); const [customEnd,setCustomEnd]=useState(initialRange.end ?? "");
+  const [customApplied,setCustomApplied]=useState({start:initialRange.start ?? "",end:initialRange.end ?? ""});
+  const [rangeError,setRangeError]=useState("");
+  const periodKey=period==="custom"?`${period}:${customApplied.start}:${customApplied.end}`:period;
+  const [products,setProducts]=useState<Product[]>([]); const [sales,setSales]=useState<ReportRow[]>([]);
+  const [movements,setMovements]=useState<ReportRow[]>([]); const [suppliers,setSuppliers]=useState<ReportRow[]>([]);
+  const [analytics,setAnalytics]=useState<AnalyticsItem[]>([]); const [procurement,setProcurement]=useState<ProcurementReport>();
+  const [search,setSearch]=useState(""); const [category,setCategory]=useState(""); const [supplier,setSupplier]=useState("");
+  const [stockStatus,setStockStatus]=useState(""); const [sort,setSort]=useState("name"); const [page,setPage]=useState(0);
+  const [attempt,setAttempt]=useState(0); const [loading,setLoading]=useState(true); const [loadedFor,setLoadedFor]=useState("");
+  const [error,setError]=useState(""); const [extraLoading,setExtraLoading]=useState(false); const [extraError,setExtraError]=useState("");
+  const [extraFor,setExtraFor]=useState(""); const [printError,setPrintError]=useState("");
+  const [presets,setPresets]=useState<Preset[]>(loadPresets); const [form,setForm]=useState<Preset|null>(null);
+  useEffect(()=>{savePresets(presets);},[presets]);
+  useEffect(()=>{ if(!showCost && MANAGER_TYPES.has(type)) setType(TYPES[0]); setForm(null); },[accessKey,showCost,type]);
+  useEffect(()=>{setPage(0);},[search,category,supplier,stockStatus,sort,type,periodKey,accessKey]);
 
-  useEffect(() => { savePresets(presets); }, [presets]);
+  const analytic=ANALYTICS_TYPES.has(type);
+  const filterKey=analytic?JSON.stringify([search.trim(),category,supplier,stockStatus]):"";
+  const requestKey=JSON.stringify([accessKey,periodKey,type,attempt]);
+  const extraKey=JSON.stringify([requestKey,filterKey]);
+  const hasProcurement=showCost && (type===PROCUREMENT || type===SUPPLIERS);
+  const range=period==="custom"?customApplied:periodRange(period);
 
-  useEffect(() => {
-    const c = new AbortController();
-    setLoading(true); setError("");
-    Promise.all([
-      accountRequest<Row[]>("/products?limit=100", { signal: c.signal }),
-      accountRequest<Row[]>("/sales?limit=100", { signal: c.signal }),
-      accountRequest<Row[]>("/stock-movements?limit=100", { signal: c.signal }),
-    ]).then(([p, s, m]) => {
-      if (c.signal.aborted) return;
-      setProducts(p); setSales(s); setMovements(m);
-    }).catch((e) => { if (!c.signal.aborted) setError(e instanceof Error ? e.message : "Gagal memuat data laporan."); })
-      .finally(() => { if (!c.signal.aborted) setLoading(false); });
-    return () => c.abort();
-  }, [attempt]);
+  useEffect(()=>{
+    const c=new AbortController();
+    setLoading(true); setError(""); setPrintError(""); setLoadedFor("");
+    setProducts([]); setSales([]); setMovements([]); setSuppliers([]);
+    if(!accessKey || (!showCost && MANAGER_TYPES.has(type))) return ()=>c.abort();
+    const getAll=(resource:string)=>loadReportPages(async (offset,limit)=>{
+      const query=new URLSearchParams({offset:String(offset),limit:String(limit)});
+      if (["sales","stock-movements"].includes(resource) && range.start && range.end) {
+        query.set("start",range.start); query.set("end",range.end);
+      }
+      query.set("financial",String(type==="Nilai persediaan" || (showCost && resource==="sales")));
+      return accountRequest<ReportPage>("/analytics/report-data/"+resource+"?"+query,{signal:c.signal});
+    },c.signal);
+    Promise.all(reportResources(type,analytic).map(async resource=>[resource,await getAll(resource)] as const))
+      .then(entries=>{
+        if(c.signal.aborted) return;
+        const rows=Object.fromEntries(entries);
+        setProducts((rows.products ?? []) as Product[]); setSales(rows.sales ?? []);
+        setMovements(rows["stock-movements"] ?? []); setSuppliers(rows.suppliers ?? []);
+        setLoadedFor(requestKey); setLoading(false);
+      })
+      .catch((e:unknown)=>{
+        if(c.signal.aborted) return;
+        setError(e instanceof Error?e.message:"Gagal memuat laporan."); setLoading(false); c.abort();
+      });
+    return ()=>c.abort();
+  },[requestKey]);
 
-  const filteredSales = useMemo(() => sales.filter((s) => inPeriod(s.sold_on ?? s.created_at, period)), [sales, period]);
-  const filteredMoves = useMemo(() => movements.filter((m) => inPeriod(m.created_at, period)), [movements, period]);
-  const lowStock = useMemo(() => products.filter((p) => {
-    const stock = Number(p.stock ?? 0); const min = Number(p.min_stock ?? 0);
-    return min > 0 && stock <= min;
-  }), [products]);
+  useEffect(()=>{
+    const c=new AbortController();
+    setAnalytics([]); setProcurement(undefined); setExtraError(""); setExtraFor(""); setExtraLoading(false);
+    if(!accessKey || (!analytic && !hasProcurement) || (!showCost && MANAGER_TYPES.has(type))) return ()=>c.abort();
+    if(analytic && period==="custom" && customApplied.end>=jakartaDate(new Date())) {
+      setExtraError("Analitik produk memakai hari Jakarta yang sudah selesai. Pilih tanggal akhir sebelum hari ini.");
+      return ()=>c.abort();
+    }
+    setExtraLoading(true);
+    const timer=window.setTimeout(()=>{
+      const params=new URLSearchParams({days:period==="all" || period==="custom"?"90":period});
+      if(period==="custom"){params.set("start",customApplied.start);params.set("end",customApplied.end);}
+      if(analytic){
+        const [q,cat,selectedSupplier,status]=JSON.parse(filterKey) as string[];
+        for(const [name,value] of [["q",q],["category",cat],["supplier_id",selectedSupplier],["stock_status",status]]) {
+          if(value) params.set(name,value);
+        }
+      }
+      const work=analytic
+        ? loadAnalytics(c.signal,params).then(data=>{if(!c.signal.aborted)setAnalytics(data);})
+        : accountRequest<ProcurementReport>("/analytics/procurement?"+params,{signal:c.signal}).then(data=>{if(!c.signal.aborted)setProcurement(data);});
+      work.then(()=>{if(!c.signal.aborted)setExtraFor(extraKey);})
+        .catch((e:unknown)=>{if(!c.signal.aborted)setExtraError(e instanceof Error?e.message:"Gagal memuat analitik.");})
+        .finally(()=>{if(!c.signal.aborted)setExtraLoading(false);});
+    },analytic?250:0);
+    return ()=>{window.clearTimeout(timer);c.abort();};
+  },[extraKey]);
 
-  const totalSales = filteredSales.reduce((n, s) => n + Number(s.qty ?? 0) * Number(s.unit_price ?? 0), 0);
-  const soldQty = filteredSales.reduce((n, s) => n + Number(s.qty ?? 0), 0);
-  const inQty = filteredMoves.filter((m) => m.type === "in").reduce((n, m) => n + Number(m.qty ?? 0), 0);
-  const outQty = filteredMoves.filter((m) => m.type === "out").reduce((n, m) => n + Number(m.qty ?? 0), 0);
-  const inventoryValue = products.reduce((n, p) => n + Number(p.stock ?? 0) * Number(p.buy_price ?? 0), 0);
-
-  const reportRows = useMemo(() => {
-    if (type === "Stok rendah") return lowStock.map((p) => ({ nama: p.name, sku: p.sku, stok: p.stock, minimum: p.min_stock, status: Number(p.stock ?? 0) <= 0 ? "Habis" : "Rendah" }));
-    if (type === "Pergerakan stok") return filteredMoves.map((m) => {
-      const prod = m.products as Record<string, unknown> | undefined;
-      return { tanggal: String(m.created_at ?? "").slice(0, 10), produk: prod?.name ?? m.product_id, jenis: m.type, qty: m.qty, alasan: m.reason ?? "" };
-    });
-    if (type === "Nilai persediaan") return products.map((p) => ({ nama: p.name, sku: p.sku, stok: p.stock, harga_beli: p.buy_price, nilai: Number(p.stock ?? 0) * Number(p.buy_price ?? 0) }));
-    return filteredSales.map((s) => {
-      const prod = s.products as Record<string, unknown> | undefined;
-      const qty = Number(s.qty ?? 0); const price = Number(s.unit_price ?? 0);
-      return { tanggal: String(s.sold_on ?? s.created_at ?? "").slice(0, 10), produk: prod?.name ?? s.product_id, qty, harga: price, total: qty * price };
-    });
-  }, [type, lowStock, filteredMoves, products, filteredSales]);
-
-  function submitPreset(e: FormEvent) {
-    e.preventDefault();
-    if (!form) return;
-    setPresets((prev) => {
-      const i = prev.findIndex((p) => p.id === form.id);
-      if (i >= 0) { const next = [...prev]; next[i] = form; return next; }
-      return [form, ...prev];
-    });
-    setForm(null);
+  const productMap=useMemo(()=>new Map(products.map(p=>[p.id,p])),[products]);
+  const categories=useMemo(()=>Array.from(new Set(products.map(p=>p.category).filter((x):x is string=>!!x))).sort(),[products]);
+  const isFiltered=!!(search.trim() || category || supplier || stockStatus);
+  function matchesProduct(p:Product|undefined):boolean {
+    if(!p) return !isFiltered;
+    const text=search.trim().toLocaleLowerCase("id-ID");
+    if(text && !`${p.name??""} ${p.sku??""}`.toLocaleLowerCase("id-ID").includes(text)) return false;
+    if(category && p.category!==category) return false;
+    if(supplier && p.supplier_id!==supplier) return false;
+    const stock=Number(p.stock); const min=Number(p.min_stock);
+    const status=stock===0?"habis":stock<=min?"rendah":"aman";
+    return !stockStatus || status===stockStatus;
   }
+  const filteredProducts=products.filter(matchesProduct);
+  const filteredSales=sales.filter(row=>matchesProduct(productMap.get(String(row.product_id))));
+  const filteredMoves=movements.filter(row=>matchesProduct(productMap.get(String(row.product_id))));
+  const lowStock=filteredProducts.filter(p=>Number(p.stock)===0 || Number(p.stock)<=Number(p.min_stock));
+  const priceMissing=filteredSales.some(s=>money(s.unit_price)===null);
+  const totalSales=priceMissing?null:filteredSales.reduce((total,s)=>total+Number(s.qty??0)*(money(s.unit_price)??0),0);
+  const valueMissing=filteredProducts.some(p=>money(p.buy_price)===null);
+  const inventoryValue=valueMissing?null:filteredProducts.reduce((total,p)=>total+Number(p.stock??0)*(money(p.buy_price)??0),0);
 
-  const openNew = () => setForm({ id: crypto.randomUUID(), name: "", type, period, note: "" });
-
-  if (error) return <Card><p role="alert">{error}</p><button onClick={() => setAttempt(n => n + 1)}>Muat ulang laporan</button></Card>;
-  if (loading) return <Skeleton variant="table" />;
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold">Laporan</h1>
-          <p className="text-sm text-ink/60">Ringkasan penjualan, stok, dan pergerakan untuk membantu keputusan operasional toko.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button onClick={() => download(`laporan-${type.toLowerCase().replace(/\s+/g, "-")}.csv`, reportRows)} className="rounded-full border border-line bg-surface px-4 py-2 text-sm font-semibold hover:-translate-y-0.5 transition">Ekspor CSV</button>
-          <button onClick={openNew} className="rounded-full bg-teal px-4 py-2 text-sm font-semibold text-white hover:-translate-y-0.5 hover:shadow-md transition">+ Tambah laporan</button>
-        </div>
-      </div>
-
-      <Card className="toolbar flex flex-wrap items-end gap-3">
-        <label className="block text-sm font-semibold"><span className="mb-1 block">Jenis laporan</span>
-          <select value={type} onChange={(e) => setType(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
-            {types.map((t) => <option key={t} value={t}>{t}</option>)}
-          </select>
-        </label>
-        <label className="block text-sm font-semibold"><span className="mb-1 block">Periode</span>
-          <select value={period} onChange={(e) => setPeriod(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
-            {PERIODS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-          </select>
-        </label>
-        <p className="pb-2 text-sm text-ink/55">Pratinjau memakai maksimal 100 baris per modul. CSV mencakup hasil filter pada sampel ini.</p>
-      </Card>
-
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <Card><div className="text-sm text-ink/55">Total penjualan</div><div className="mt-1 text-2xl font-extrabold text-teal">{rupiah(totalSales)}</div></Card>
-        <Card><div className="text-sm text-ink/55">Item terjual</div><div className="mt-1 text-2xl font-extrabold">{soldQty}</div></Card>
-        <Card><div className="text-sm text-ink/55">Stok masuk</div><div className="mt-1 text-2xl font-extrabold text-teal">{inQty}</div></Card>
-        <Card><div className="text-sm text-ink/55">Stok keluar</div><div className="mt-1 text-2xl font-extrabold text-alert">{outQty}</div></Card>
-        <Card><div className="text-sm text-ink/55">Produk stok rendah</div><div className="mt-1 text-2xl font-extrabold text-alert">{lowStock.length}</div></Card>
-        {showCost && <Card><div className="text-sm text-ink/55">Nilai persediaan</div><div className="mt-1 text-2xl font-extrabold">{rupiah(inventoryValue)}</div></Card>}
-      </div>
-
-      <div className="grid gap-5 xl:grid-cols-3">
-        <Card className="xl:col-span-2">
-          <CardTitle title={type} hint={`Menampilkan ${reportRows.length} baris.`} />
-          {!reportRows.length ? <p className="py-8 text-center text-sm text-ink/50">Belum ada data untuk laporan ini.</p> : (
-            <div className="overflow-auto">
-              <table className="w-full whitespace-nowrap text-left text-sm">
-                <thead className="text-xs uppercase text-ink/45"><tr>{Object.keys(reportRows[0]).map((k) => <th key={k} className="px-3 pb-3">{k.replace(/_/g, " ")}</th>)}</tr></thead>
-                <tbody>{reportRows.map((r, i) => (
-                  <tr key={i} className="border-t border-ink/10">
-                    {Object.entries(r).map(([k, v]) => <td key={k} className="px-3 py-2.5">{k.includes("harga") || k === "total" || k === "nilai" ? rupiah(Number(v)) : String(v ?? "-")}</td>)}
-                  </tr>
-                ))}</tbody>
-              </table>
-            </div>
-          )}
-        </Card>
-
-        <Card>
-          <CardTitle title="Preset laporan" hint="Simpan konfigurasi laporan yang sering dipakai." />
-          <div className="space-y-3">
-            {presets.filter(p => types.includes(p.type)).map((p) => (
-              <button key={p.id} onClick={() => { setType(p.type); setPeriod(p.period); }} className="w-full rounded-xl border border-line bg-surface-soft/70 p-3 text-left hover:border-teal/40 dark:bg-white/5">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-semibold">{p.name}</p>
-                  <Badge tone="mute">{PERIODS.find((x) => x.value === p.period)?.label ?? p.period}</Badge>
-                </div>
-                <p className="mt-1 text-sm text-ink/55">{p.type}</p>
-                {p.note && <p className="mt-1 text-xs text-ink/45">{p.note}</p>}
-              </button>
-            ))}
-            {!presets.length && <p className="text-sm text-ink/50">Belum ada preset.</p>}
-          </div>
-        </Card>
-      </div>
-
-      {form && (
-        <Modal title="Tambah preset laporan" onClose={() => setForm(null)}>
-          <form onSubmit={submitPreset} className="grid gap-4">
-            <label className="block text-sm font-semibold"><span className="mb-1 block">Nama laporan</span>
-              <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm" placeholder="Contoh: Stok kritis mingguan" />
-            </label>
-            <label className="block text-sm font-semibold"><span className="mb-1 block">Jenis laporan</span>
-              <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm">
-                {types.map((t) => <option key={t} value={t}>{t}</option>)}
-              </select>
-            </label>
-            <label className="block text-sm font-semibold"><span className="mb-1 block">Periode default</span>
-              <select value={form.period} onChange={(e) => setForm({ ...form, period: e.target.value })} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm">
-                {PERIODS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-              </select>
-            </label>
-            <label className="block text-sm font-semibold"><span className="mb-1 block">Catatan</span>
-              <textarea value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} rows={3} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm" />
-            </label>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setForm(null)} className="rounded-full border border-line bg-surface px-4 py-2 text-sm font-semibold">Batal</button>
-              <button type="submit" className="rounded-full bg-teal px-5 py-2 text-sm font-semibold text-white">Simpan laporan</button>
-            </div>
-          </form>
-        </Modal>
-      )}
-    </div>
-  );
+  const reportRows:Record<string,unknown>[]=useMemo(()=>{
+    if(type===SUPPLIERS) {
+      const referenced=new Set(filteredProducts.map(p=>p.supplier_id).filter(Boolean));
+      const observed=new Map(procurement?.suppliers.map(row=>[row.supplier_id,row.observed_lead_time]));
+      return suppliers.filter(s=>!isFiltered || referenced.has(String(s.id))).map(s=>{
+        const obs=observed.get(String(s.id));
+        return {nama:s.name,kontak:s.contact,lead_time_konfigurasi_hari:s.lead_time_days,moq:s.moq,
+          ...(showCost?{rata_rata_penerimaan_pertama_hari:obs?.first.average_days ?? null,
+            median_penerimaan_pertama_hari:obs?.first.median_days ?? null,sampel_penerimaan_pertama:obs?.first.count ?? 0,
+            rata_rata_penerimaan_lengkap_hari:obs?.complete.average_days ?? null,
+            median_penerimaan_lengkap_hari:obs?.complete.median_days ?? null,sampel_penerimaan_lengkap:obs?.complete.count ?? 0,
+            po_diterima_sebagian:obs?.partially_received_orders ?? 0,waktu_penerimaan_tidak_valid:obs?.incomplete_timestamps ?? 0}: {})};
+      });
+    }
+    if(type===PROCUREMENT && showCost) return (procurement?.products??[]).filter(x=>matchesProduct(productMap.get(x.product_id))).map(x=>{
+      const p=productMap.get(x.product_id); return {produk:p?.name??x.product_id,sku:p?.sku??"",draft:x.draft_qty,disetujui_belum_dipesan:x.approved_unordered_qty,sisa_dipesan:x.ordered_remaining_qty,diterima:x.received_qty};
+    });
+    if(ANALYTICS_TYPES.has(type)) return analytics.filter(item=>type!==EXPIRY || item.expiry.expired_qty+item.expiry.within_7_qty+item.expiry.within_14_qty+item.expiry.within_30_qty>0).map(item=>{
+      if(type===EXPIRY) return {nama:item.name,sku:item.sku,satuan:item.unit,kedaluwarsa:item.expiry.expired_qty,dalam_7_hari:item.expiry.within_7_qty,hari_8_14:item.expiry.within_14_qty,hari_15_30:item.expiry.within_30_qty,...(showCost?{nilai_terancam_estimasi:money(item.expiry.current_cost_value_at_risk)}:{})};
+      if(type===RISK) return {nama:item.name,sku:item.sku,stok:item.inventory.stock,minimum:item.inventory.min_stock,risiko_prediktif:RISK_LABELS[item.risk.category]??"Belum diketahui",skor:item.risk.score,cakupan:item.quality_details.recording_coverage==="verified_history"?"Terverifikasi":"Belum terverifikasi"};
+      if(type===FORECAST) return {nama:item.name,sku:item.sku,satuan:item.unit,periode_hari:item.forecast.horizon_days,perkiraan_harian:item.forecast.daily,perkiraan_total:item.forecast.total,alasan:analyticsReason(item.quality_details.forecast_reason)};
+      return {nama:item.name,sku:item.sku,satuan:item.unit,sisa_dipesan:item.procurement?.ordered_remaining,rekomendasi:item.procurement?.recommended_quantity,alasan:analyticsReason(item.quality_details.recommendation_reason)};
+    });
+    if(type===INVENTORY) return filteredProducts.map(p=>({nama:p.name,sku:p.sku,kategori:p.category,satuan:p.unit,stok:p.stock,minimum:p.min_stock,status:Number(p.stock)===0?"Habis":Number(p.stock)<=Number(p.min_stock)?"Rendah":"Aman"}));
+    if(type==="Stok rendah") return lowStock.map(p=>({nama:p.name,sku:p.sku,satuan:p.unit,stok:p.stock,minimum:p.min_stock,status:Number(p.stock)<=0?"Habis":"Rendah"}));
+    if(type==="Pergerakan stok") return filteredMoves.map(m=>{const p=productMap.get(String(m.product_id));return {tanggal:typeof m.created_at === "string" && !Number.isNaN(new Date(m.created_at).getTime()) ? jakartaDate(new Date(m.created_at)) : "Tidak tersedia",produk:p?.name??m.product_id,sku:p?.sku,satuan:p?.unit,jenis:m.type,qty:m.qty,alasan:m.reason??""};});
+    if(type==="Nilai persediaan" && showCost) return filteredProducts.map(p=>({nama:p.name,sku:p.sku,satuan:p.unit,stok:p.stock,harga_beli:money(p.buy_price),nilai:money(p.buy_price)===null?null:Number(p.stock??0)*(money(p.buy_price)??0)}));
+    return filteredSales.map(s=>{const p=productMap.get(String(s.product_id));const price=money(s.unit_price);const qty=Number(s.qty??0);
+      return showCost?{tanggal:s.sold_on,produk:p?.name??s.product_id,sku:p?.sku,satuan:p?.unit,qty,harga:price,total:price===null?null:qty*price}:{tanggal:s.sold_on,produk:p?.name??s.product_id,sku:p?.sku,satuan:p?.unit,qty};});
+  },[type,analytics,procurement,suppliers,products,sales,movements,search,category,supplier,stockStatus,showCost]);
+  const sortedRows=[...reportRows].sort((a,b)=>{
+    const key=sort==="date"?"tanggal":sort==="sku"?"sku":"nama";
+    return String(a[key]??a.produk??"").localeCompare(String(b[key]??b.produk??""),"id-ID");
+  });
+  const needsExtra=analytic || hasProcurement;
+  const ready=!!accessKey && !loading && loadedFor===requestKey && !error && (!needsExtra || extraFor===extraKey && !extraLoading)
+    && (showCost || !MANAGER_TYPES.has(type));
+  const pageSize=25; const shown=ready?sortedRows.slice(page*pageSize,(page+1)*pageSize):[];
+  const displayedRange=analytic && period!=="custom"?periodRange(period==="all"?"90":period,new Date(Date.now()-86400000)):range;
+  const periodLabel=hasProcurement && procurement ? procurement.created_from+" s.d. "+procurement.created_through
+    : analytic || ["Ringkasan penjualan",REVENUE,"Pergerakan stok"].includes(type)
+      ? displayedRange.start?displayedRange.start+" s.d. "+displayedRange.end:"Semua tanggal tercatat"
+      : "Kondisi saat dibaca";
+  const filterLabel=[search.trim(),category,suppliers.find(s=>s.id===supplier)?.name,stockStatus].filter(Boolean).join(" / ") || "Semua";
+  const exportContext=sortedRows.length+" baris | "+periodLabel+" | Filter: "+filterLabel;
+  function submitPreset(e:FormEvent) {e.preventDefault();if(!form)return;setPresets(prev=>{const i=prev.findIndex(p=>p.id===form.id);if(i>=0){const next=[...prev];next[i]=form;return next;}return [form,...prev];});setForm(null);}
+  return <div className="space-y-5">
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-extrabold">Laporan</h1><p className="text-sm text-ink/60">Filter dan ekspor data yang terbaca dalam batas aman.</p></div>
+      <div className="flex gap-2"><button disabled={!ready || !sortedRows.length} onClick={()=>{if(ready && sortedRows.length) saveCsv("laporan-"+type.toLowerCase().replace(/\s+/g,"-")+"-"+periodLabel.replace(/ /g,"-")+".csv",sortedRows);}} className="rounded-full border border-line bg-surface px-4 py-2 text-sm font-semibold disabled:opacity-40">Ekspor semua hasil filter CSV</button>
+      <button type="button" disabled={!ready || !sortedRows.length || sortedRows.length>250}
+        onClick={()=>{if(ready && sortedRows.length && sortedRows.length<=250) setPrintError(reportPrint(type,exportContext,sortedRows,reportCell)?"":"Jendela cetak diblokir. Izinkan pop-up untuk menyimpan PDF.");}}
+        className="rounded-full border border-line bg-surface px-4 py-2 text-sm font-semibold disabled:opacity-40">Cetak / Simpan PDF</button>
+      <button onClick={()=>setForm({id:crypto.randomUUID(),name:"",type,period:period==="custom"?"30":period,note:""})} className="rounded-full bg-teal px-4 py-2 text-sm font-semibold text-white">+ Tambah laporan</button></div></div>
+    <Card className="toolbar flex flex-wrap items-end gap-3">
+      <label className="text-sm font-semibold">Jenis laporan<select value={type} onChange={e=>setType(e.target.value)} className="mt-1 block rounded-xl border border-line bg-surface px-3 py-2">{types.map(t=><option key={t}>{t}</option>)}</select></label>
+      <label className="text-sm font-semibold">Periode<select value={period} onChange={e=>{setRangeError("");setPeriod(e.target.value);}} className="mt-1 block rounded-xl border border-line bg-surface px-3 py-2">{PERIODS.map(p=><option key={p.value} value={p.value}>{p.label}</option>)}</select></label>
+      {period==="custom" && <div className="flex flex-wrap items-end gap-2"><label className="text-sm font-semibold">Dari<input type="date" value={customStart} onChange={e=>setCustomStart(e.target.value)} className="mt-1 block rounded-xl border border-line bg-surface px-3 py-2" /></label><label className="text-sm font-semibold">Sampai<input type="date" value={customEnd} onChange={e=>setCustomEnd(e.target.value)} className="mt-1 block rounded-xl border border-line bg-surface px-3 py-2" /></label><button type="button" onClick={()=>{try{setCustomApplied(customReportRange(customStart,customEnd));setRangeError("");}catch{setRangeError("Tanggal awal dan akhir harus valid dan berurutan.");}}} className="rounded-xl border border-line px-3 py-2 text-sm">Terapkan</button>{rangeError && <span role="alert" className="text-sm text-alert">{rangeError}</span>}</div>}
+      <label className="text-sm font-semibold">Cari produk<input value={search} onChange={e=>setSearch(e.target.value)} className="mt-1 block rounded-xl border border-line bg-surface px-3 py-2" maxLength={200} placeholder="Nama atau SKU" /></label>
+      <label className="text-sm font-semibold">Kategori{analytic?<input value={category} onChange={e=>setCategory(e.target.value)} placeholder="Nama kategori persis" maxLength={240} className="mt-1 block rounded-xl border border-line bg-surface px-3 py-2" />:<select value={category} onChange={e=>setCategory(e.target.value)} className="mt-1 block rounded-xl border border-line bg-surface px-3 py-2"><option value="">Semua</option>{categories.map(x=><option key={x}>{x}</option>)}</select>}</label>
+      <label className="text-sm font-semibold">Pemasok<select value={supplier} onChange={e=>setSupplier(e.target.value)} className="mt-1 block rounded-xl border border-line bg-surface px-3 py-2"><option value="">Semua</option>{suppliers.map(x=><option key={String(x.id)} value={String(x.id)}>{String(x.name??"-")}</option>)}</select></label>
+      <label className="text-sm font-semibold">Status stok saat ini<select value={stockStatus} onChange={e=>setStockStatus(e.target.value)} className="mt-1 block rounded-xl border border-line bg-surface px-3 py-2"><option value="">Semua</option><option value="habis">Habis</option><option value="rendah">Rendah</option><option value="aman">Aman</option></select></label>
+      <label className="text-sm font-semibold">Urutkan<select value={sort} onChange={e=>setSort(e.target.value)} className="mt-1 block rounded-xl border border-line bg-surface px-3 py-2"><option value="name">Nama</option><option value="sku">SKU</option><option value="date">Tanggal</option></select></label>
+    </Card>
+    <p className="text-xs text-ink/60">CSV: maksimal 2.000 baris per sumber dan 250 produk analitik. Cetak atau simpan PDF lewat browser: maksimal 250 hasil filter. Pembacaan beberapa halaman bukan snapshot tunggal.</p>
+    {ready && <p className="text-sm text-ink/65">{exportContext}</p>}
+    {ready && (type==="Ringkasan penjualan" || type===REVENUE) && <Card>{filteredSales.length} transaksi{showCost && (totalSales===null?" | Nilai tidak tersedia":" | "+rupiah(totalSales))}</Card>}
+    {ready && type==="Nilai persediaan" && <Card>Nilai persediaan saat ini: {inventoryValue===null?"Tidak tersedia":rupiah(inventoryValue)}</Card>}
+    {ready && ["Ringkasan penjualan",REVENUE,"Pergerakan stok"].includes(type) &&
+      (!range.end || range.end===jakartaDate(new Date())) && <p className="text-sm text-ink/60">Hari Jakarta saat ini masih berjalan.</p>}
+    {analytic && <p className="text-sm text-ink/60">Periode penjualan memakai hari Jakarta yang sudah selesai. Stok, expiry, dan sisa pesanan memakai kondisi saat dibaca.</p>}
+    {hasProcurement && <p className="text-sm text-ink/60">Periode memilih tanggal pembuatan PO. Lead time dihitung sejak PO ditandai dipesan hingga penerimaan dicatat. Konfigurasi pemasok ditampilkan terpisah.</p>}
+    {(error || (needsExtra && extraError)) && <p role="alert" className="text-alert">{error || extraError} <button type="button" className="underline" onClick={()=>setAttempt(n=>n+1)}>Coba lagi</button></p>}
+    {printError && <p role="alert" className="text-alert">{printError}</p>}
+    {ready && type===PROCUREMENT && <Card><CardTitle title="Lead time per pemasok" hint="Mencakup semua PO dalam periode, tanpa filter produk." />
+      {procurement?.suppliers.length ? <ul className="space-y-2 text-sm">{procurement.suppliers.map(row=><li key={row.supplier_id ?? "none"}>
+        {String(suppliers.find(s=>s.id===row.supplier_id)?.name ?? "Pemasok tidak tersedia")}: rata-rata penerimaan pertama {row.observed_lead_time.first.average_days ?? "belum tersedia"} hari ({row.observed_lead_time.first.count} sampel),
+        lengkap {row.observed_lead_time.complete.average_days ?? "belum tersedia"} hari ({row.observed_lead_time.complete.count} sampel)
+      </li>)}</ul> : <p className="text-sm text-ink/60">Belum ada PO dalam periode ini.</p>}
+    </Card>}
+    <div className="grid gap-5 xl:grid-cols-3"><Card className="xl:col-span-2"><CardTitle title={type} hint={ready?sortedRows.length+" hasil setelah filter":undefined}/>
+      {!shown.length?<p role="status" className="py-8 text-center text-sm text-ink/50">{error || (needsExtra && extraError)?"Data belum tersedia.":!ready?"Memuat...":"Tidak ada data untuk filter ini."}</p>:<div className="overflow-auto"><table className="w-full whitespace-nowrap text-left text-sm"><thead className="text-xs uppercase text-ink/45"><tr>{Object.keys(shown[0]).map(k=><th key={k} className="px-3 pb-3">{k.replace(/_/g," ")}</th>)}</tr></thead><tbody>{shown.map((row,index)=><tr key={index} className="border-t border-ink/10">{Object.entries(row).map(([key,value])=><td key={key} className="px-3 py-2.5">{reportCell(key,value)}</td>)}</tr>)}</tbody></table></div>}
+      <div className="mt-4 flex justify-between text-sm"><span>Halaman {page+1}</span><div className="flex gap-3"><button disabled={page===0} onClick={()=>setPage(n=>Math.max(0,n-1))} className="text-teal disabled:opacity-40">Sebelumnya</button><button disabled={!ready || (page+1)*pageSize>=sortedRows.length} onClick={()=>setPage(n=>n+1)} className="text-teal disabled:opacity-40">Berikutnya</button></div></div>
+    </Card><Card><CardTitle title="Preset laporan" hint="Simpan konfigurasi laporan yang sering dipakai."/><div className="space-y-3">{presets.filter(p=>types.includes(p.type)).map(p=><button key={p.id} onClick={()=>{setType(p.type);setPeriod(p.period);}} className="w-full rounded-xl border border-line bg-surface-soft/70 p-3 text-left dark:bg-white/5"><div className="flex justify-between gap-2"><span className="font-semibold">{p.name}</span><Badge tone="mute">{PERIODS.find(x=>x.value===p.period)?.label??p.period}</Badge></div><p className="text-sm text-ink/55">{p.type}</p>{p.note && <p className="text-xs text-ink/45">{p.note}</p>}</button>)}</div></Card></div>
+    {form && <Modal title="Tambah preset laporan" onClose={()=>setForm(null)}><form onSubmit={submitPreset} className="grid gap-4"><label className="text-sm font-semibold">Nama laporan<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})} className="mt-1 block w-full rounded-xl border border-line bg-surface px-3 py-2" /></label><label className="text-sm font-semibold">Jenis laporan<select value={form.type} onChange={e=>setForm({...form,type:e.target.value})} className="mt-1 block w-full rounded-xl border border-line bg-surface px-3 py-2">{types.map(t=><option key={t}>{t}</option>)}</select></label><label className="text-sm font-semibold">Periode<select value={form.period} onChange={e=>setForm({...form,period:e.target.value})} className="mt-1 block w-full rounded-xl border border-line bg-surface px-3 py-2">{PERIODS.filter(p=>p.value!=="custom").map(p=><option key={p.value} value={p.value}>{p.label}</option>)}</select></label><label className="text-sm font-semibold">Catatan<textarea value={form.note} onChange={e=>setForm({...form,note:e.target.value})} className="mt-1 block w-full rounded-xl border border-line bg-surface px-3 py-2" /></label><div className="flex gap-2"><button type="button" onClick={()=>setForm(null)} className="rounded-full border border-line px-4 py-2">Batal</button><button type="submit" className="rounded-full bg-teal px-4 py-2 font-semibold text-white">Simpan</button></div></form></Modal>}
+  </div>;
 }

@@ -1,0 +1,18 @@
+# Isolated PostgreSQL integration scenarios — NOT EXECUTED
+
+Only run on a separately authorized disposable environment after schema/lock-order review. Never run on shared Supabase. Establish verified separate Owner, Admin, Staff, anon and privileged maintenance sessions. Retain an independently verified backup. Fixtures and cleanup must be isolated; a ROLLBACK alone does not make the shared project safe.
+
+1. Verify migrations 010–013, 014 draft install, owner, search_path, PUBLIC/anon EXECUTE, RLS and effective grants; direct client state/event DML and financial SELECT must fail.
+2. Manager reads revisions, explicitly confirms a completed day, receives one event and one audit row; reconfirm/revoke rules and invalid acknowledgement/date/stale revisions reject atomically. Staff can read sanitized status but cannot mutate or see event notes; anon rejected.
+3. Backdated sale INSERT invalidates the confirmed date and increments sales revision. UPDATE changes old/new dates: both invalidated; delete invalidates. Same-date corrections do not create duplicate invalidation events once already invalidated. Verify all material fields, including price, are covered without exposing prices.
+4. Cause a sale or stock-trigger failure after trigger invocation; confirm sale, state, events, stock and audit all roll back. Idempotent replay which returns before INSERT causes no revision or audit change.
+5. Two sessions: review before sale then confirm after sale -> stale revision; confirm holding lock then insert -> concurrent insert must fail with 55P03; a later fresh insert after confirmation commits must atomically invalidate it. Start snapshot at each interleaving and verify sales/coverage are from one statement snapshot. Verify a manager reconciliation snapshot includes correct count, quantity and revisions, and that any mismatch is rejected as stale. Race simultaneous confirmations and verify one success and one lock conflict or stale transition.
+6. Create multi-date update and concurrent sales in opposite date order. Exercise product A/B multi-operation case from the draft documentation; detect lock conflicts, deadlocks, starvation and timeouts. The nonblocking global lock must cause an atomic 55P03 conflict rather than waiting; validate the API maps it to a safe 409. Include alternate functions, direct authorized DML, REPEATABLE READ, TRUNCATE and privileged maintenance. Any unresolved deadlock/order/unsupported pathway blocks rollout.
+7. Product created 20 days ago, verified 19 completed days and 3 sale days: forecast uses only 19 effective days and excludes creation day. Gaps, revoked and invalidated days block. Zero verified sales must never produce a confident no-reorder recommendation when historical stock is unknown.
+8. Exercise schema-cache unavailability, mismatched snapshot products/periods, duplicate daily aggregates, stale responses, source visibility and auth errors. Confirm fail closed, no financial leakage and no fallback to client-supplied verification.
+9. Test reviewed recovery preserving all attestation/event history, permissions and audit, without DROP/CASCADE; verify data and triggers after recovery.
+
+
+## Executable smoke test
+
+`phase_4a2b_isolated_lock_smoke.py` checks two-session nonblocking advisory lock exclusion and a stale-revision request with rollback. It requires independently provisioned local `stockpilot_test_...` database, psycopg 3, an existing manager fixture and explicit environment opt-in. It refuses non-loopback hosts but **cannot prove the local database is disposable**. It does not create databases, install packages or test actual concurrent sales. This is only a smoke test; all scenarios above remain required before acceptance. Never run it against shared Supabase.
