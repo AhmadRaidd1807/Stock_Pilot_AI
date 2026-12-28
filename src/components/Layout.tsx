@@ -12,6 +12,7 @@ export const NAV = [
   { to: "/", label: "Dashboard", roles: ALL, ready: true },
   { to: "/persediaan", label: "Persediaan", roles: ALL, ready: true },
   { to: "/asisten", label: "Asisten AI", roles: OA, ready: true },
+  { to: "/pengadaan", label: "Purchase Order", roles: OA, ready: true },
   { to: "/persetujuan", label: "Persetujuan PO", roles: OA, ready: true },
   { to: "/audit", label: "Audit Log", roles: OA, ready: true },
   { to: "/akun", label: "Daftar akun", roles: OA, ready: true },
@@ -32,6 +33,7 @@ const ICONS: Record<string, string> = {
   "/pergerakan": "M4 8h14l-4-4M20 16H6l4 4",
   "/supplier": "M3 6h11v10H3zM14 10h4l3 3v3h-7M7 19a1.5 1.5 0 1 0 0-3M17 19a1.5 1.5 0 1 0 0-3",
   "/penjualan": "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
+  "/pengadaan": "M5 3h14v18H5zM8 8h8M8 12h8M8 16h5",
   "/persetujuan": "M5 4h14v16H5zM8 12l3 3 5-6",
   "/akun": "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-7 7-7s7 3 7 7M17 8v6M14 11h6",
   "/audit": "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2",
@@ -42,7 +44,7 @@ const ICONS: Record<string, string> = {
 const GROUPS: [string, string[]][] = [
   ["", ["/", "/asisten"]],
   ["Stok", ["/persediaan", "/batch", "/pergerakan", "/supplier"]],
-  ["Transaksi", ["/penjualan", "/persetujuan"]],
+  ["Transaksi", ["/penjualan", "/pengadaan", "/persetujuan"]],
   ["Kelola", ["/akun", "/audit", "/jadwal", "/laporan", "/pengaturan"]],
 ];
 const Icon = ({ d }: { d: string }) => (

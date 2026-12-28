@@ -9,6 +9,7 @@ import Inventory from "./pages/Inventory";
 import Operations from "./pages/Operations";
 import Audit from "./pages/Audit";
 import Assistant from "./pages/Assistant";
+import PurchaseOrders from "./pages/PurchaseOrders";
 import Approval from "./pages/Approval";
 import Settings from "./pages/Settings";
 import Schedule from "./pages/Schedule";
@@ -29,6 +30,7 @@ export default function App() {
               <Route path="pergerakan" element={<Operations key="stock-movements" module="stock-movements" />} />
               <Route path="penjualan" element={<Operations key="sales" module="sales" />} />
               <Route path="asisten" element={<Assistant />} />
+              <Route path="pengadaan" element={<PurchaseOrders />} />
               <Route path="persetujuan" element={<Approval />} />
               <Route path="audit" element={<Audit />} />
               <Route path="akun" element={<Accounts />} />

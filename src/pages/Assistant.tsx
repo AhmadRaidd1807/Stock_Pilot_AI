@@ -1,448 +1,277 @@
-import { FormEvent, KeyboardEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Badge, ButtonSpinner } from "../components/ui";
+import { Badge, ButtonSpinner, Card, CardTitle } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
+const formatMoney = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const rupiah = (value: number) => formatMoney.format(value);
 
-interface Run {
-  id: string; instruction: string; mode: "llm" | "simulasi"; created_at: string; answer: string | null;
-  status: "running" | "waiting_approval" | "completed" | "failed";
-  plan: string[]; steps: { tool: string; summary: string; ok: boolean }[];
+interface Finding {
+  product_id: string; name: string; sku: string; unit: string; stock: number; minimum: number;
+  status: string; expired_units: number; near_expiry_units: number; batch_mismatch: boolean;
+  recorded_units: number; observed_start: string | null; period_end: string; observed_days: number;
+  coverage_verified: boolean; forecast_daily: string | null; ordered_remaining: number;
+  draft_quantity: number; approved_unordered: number; supplier_id: string | null;
+  supplier_name: string | null; configured_lead_days: number | null;
 }
-interface Conversation { id: string; title: string; created_at: string }
-interface SavedState { activeId: string; items: Conversation[]; runMap: Record<string, string> }
-const STORAGE = "stockpilot-ai-conversations";
-const UI_STATE = "stockpilot-ai-sidebar";
+interface Candidate {
+  product_id: string; name: string; supplier_id: string; quantity: number; moq: number;
+  unit_cost: string; estimate: string; basis: "minimum_stock_gap" | "user_quantity" | "eligible_forecast";
+}
+interface ReceivedLead {
+  supplier_id: string; observed_lead_time: {
+    first: { count: number; average_days: string | null };
+    complete: { count: number; average_days: string | null };
+  };
+}
+interface Result {
+  plan: { id: number; objective: string; status: string; summary: string }[];
+  findings: Finding[]; suggestions: Candidate[]; held: { product_id: string | null; reason: string }[];
+  warnings: string[]; budget: string | null; estimate: string | null; preview_available: boolean;
+  matched_products: number | null; inventory_valuation: string | null; suppliers: ReceivedLead[]; supplier_names: Record<string,string>;
+  movements: { product_id: string; type: "in" | "out" | "adjustment"; qty: number; created_at: string }[];
+  movement_total: number | null;
+  procurement: { created_from:string; created_through:string; orders:number; statuses:Record<string,number>; outstanding_approved_value:string } | null;
+  revenue: { total: string; recorded_transactions: number; start: string; end: string } | null;
+}
+interface Draft { id: string; code: string; supplier_id: string; status: string }
+interface Run {
+  id: string; instruction: string; mode: "llm" | "simulasi"; created_at: string;
+  answer: string | null; status: "running" | "waiting_approval" | "completed" | "failed";
+  plan: string[]; steps: { tool: string; summary: string; ok: boolean }[]; result: Result | null; drafts: Draft[];
+}
+interface History { mode: string; draft_enabled: boolean; runs: Run[] }
 
-const STATUS: Record<Run["status"], { label: string; tone: "ok" | "warn" | "bad" | "mute" }> = {
+const STATUS = {
   running: { label: "Berjalan", tone: "mute" },
   waiting_approval: { label: "Menunggu persetujuan", tone: "warn" },
   completed: { label: "Selesai", tone: "ok" },
   failed: { label: "Gagal", tone: "bad" },
+} as const;
+const BASIS = {
+  minimum_stock_gap: "Selisih stok minimum dengan MOQ",
+  user_quantity: "Kuantitas dari pengguna",
+  eligible_forecast: "Prediksi memenuhi syarat",
 };
-const TOOL_LABEL: Record<string, string> = {
-  make_plan: "Menyusun rencana",
-  get_inventory_status: "Membaca stok",
-  get_sales_history: "Membaca penjualan",
-  calculate_reorder_recommendation: "Menghitung kebutuhan",
-  create_purchase_order_draft: "Membuat draft PO",
-};
-const SUGGESTIONS = [
-  "Periksa barang yang berisiko habis dalam 7 hari",
-  "Buat draft pengadaan untuk barang yang stoknya rendah",
-  "Ringkaskan kondisi stok dan penjualan 30 hari terakhir",
-  "Barang apa saja yang stoknya di bawah minimum?",
+const HINTS = [
+  "Analisis kondisi persediaan", "Periksa stok rendah", "Periksa stok habis",
+  "Periksa barang kedaluwarsa", "Ringkas penjualan tercatat", "Periksa pergerakan stok", "Analisis lead time pemasok dan PO outstanding",
+  "Buat rencana pengadaan maksimal Rp500.000", "Periksa kualitas data forecasting",
 ];
-const COMPOSER_CHIPS = [
-  { label: "Cek stok menipis", prompt: SUGGESTIONS[0] },
-  { label: "Buat draft pengadaan", prompt: SUGGESTIONS[1] },
-  { label: "Ringkasan 30 hari", prompt: SUGGESTIONS[2] },
-];
-const stamp = (value: string) => new Date(value).toLocaleString("id-ID", {
-  day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
-});
-const titleOf = (text: string) => text.length > 46 ? text.slice(0, 46).trimEnd() + "…" : text;
-const uid = () => (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : String(Date.now());
-
-function readState(): SavedState | null {
-  try {
-    const raw = localStorage.getItem(STORAGE);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as SavedState;
-    if (!parsed || !Array.isArray(parsed.items) || typeof parsed.runMap !== "object") return null;
-    return parsed;
-  } catch { return null; }
-}
-
-const Sparkle = ({ className = "size-5" }: { className?: string }) => (
-  <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />
-  </svg>
-);
-const Plus = () => (
-  <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-);
-const PanelToggle = ({ open }: { open: boolean }) => (
-  <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 5h18v14H3zM9 5v14" />
-    {open ? <path d="M13 10l-2 2 2 2" /> : <path d="M11 10l2 2-2 2" />}
-  </svg>
-);
-const SendIcon = () => (
-  <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
-);
-const ChatIcon = () => (
-  <svg viewBox="0 0 24 24" className="size-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z" /></svg>
-);
-
-function Inline({ text }: { text: string }) {
-  return <>{text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) =>
-    part.startsWith("**") && part.endsWith("**") ? <strong key={i}>{part.slice(2, -2)}</strong> :
-    part.startsWith("`") && part.endsWith("`") ? <code key={i} className="rounded bg-ink/10 px-1 py-0.5 text-xs">{part.slice(1, -1)}</code> :
-    part)}</>;
-}
-
-function AnswerText({ text }: { text: string }) {
-  const lines = text.split(/\r?\n/);
-  const blocks: ReactNode[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i].trim();
-    if (!line) { i++; continue; }
-
-    if (line.startsWith("|") && i + 1 < lines.length && lines[i + 1].trim().startsWith("|")) {
-      const rows: string[][] = [];
-      while (i < lines.length && lines[i].trim().startsWith("|")) {
-        const cells = lines[i].trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
-        if (!cells.every(c => /^:?-{2,}:?$/.test(c))) rows.push(cells);
-        i++;
-      }
-      const [head, ...body] = rows;
-      blocks.push(<div key={`t${i}`} className="my-3 overflow-x-auto rounded-lg border border-line/70">
-        <table className="w-full border-collapse text-xs">
-          {head && <thead className="bg-ink/5"><tr>{head.map((cell, ci) => <th key={ci} className="px-2.5 py-2 text-left font-bold"><Inline text={cell} /></th>)}</tr></thead>}
-          <tbody>{body.map((row, ri) => <tr key={ri} className="border-t border-line/60">{row.map((cell, ci) => <td key={ci} className="px-2.5 py-2"><Inline text={cell} /></td>)}</tr>)}</tbody>
-        </table>
-      </div>);
-      continue;
-    }
-    if (/^#{1,3}\s/.test(line)) {
-      blocks.push(<p key={`h${i}`} className="mt-2 text-sm font-bold"><Inline text={line.replace(/^#{1,3}\s/, "")} /></p>);
-      i++; continue;
-    }
-    if (/^[-*]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) { items.push(lines[i].trim().replace(/^[-*]\s+/, "")); i++; }
-      blocks.push(<ul key={`u${i}`} className="my-2 list-disc space-y-1 pl-5">{items.map((item, ii) => <li key={ii}><Inline text={item} /></li>)}</ul>);
-      continue;
-    }
-    if (/^\d+\.\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) { items.push(lines[i].trim().replace(/^\d+\.\s+/, "")); i++; }
-      blocks.push(<ol key={`o${i}`} className="my-2 list-decimal space-y-1 pl-5">{items.map((item, ii) => <li key={ii}><Inline text={item} /></li>)}</ol>);
-      continue;
-    }
-    const para = [line];
-    i++;
-    while (i < lines.length && lines[i].trim() && !/^([|#]|[-*]\s+|\d+\.\s+)/.test(lines[i].trim())) { para.push(lines[i].trim()); i++; }
-    blocks.push(<p key={`p${i}`} className="my-1.5 first:mt-0 last:mb-0"><Inline text={para.join(" ")} /></p>);
-  }
-  return <>{blocks}</>;
-}
-
-function quickLinks(run: Run) {
-  const text = (run.answer || "") + " " + run.instruction;
-  const links: { to: string; label: string }[] = [];
-  if (run.status === "waiting_approval") links.push({ to: "/persetujuan", label: "Tinjau draft PO" });
-  if (/stok|persediaan|barang|habis|minimum/.test(text)) links.push({ to: "/persediaan", label: "Lihat persediaan" });
-  if (/penjualan|terjual/.test(text)) links.push({ to: "/penjualan", label: "Lihat penjualan" });
-  if (links.length < 2) links.push({ to: "/laporan", label: "Buka laporan" });
-  return links.slice(0, 3);
-}
 
 export default function Assistant() {
   const { user } = useAuth();
+  if (!user || (user.role !== "Owner" && user.role !== "Admin")) {
+    return <p role="alert">Asisten tersedia untuk Owner dan Admin.</p>;
+  }
+  return <AgentWorkspace key={user.id + ":" + user.role} />;
+}
+
+function AgentWorkspace() {
   const [runs, setRuns] = useState<Run[]>([]);
-  const [mode, setMode] = useState<string | null>("llm");
-  const [state, setState] = useState<SavedState>(() => readState() ?? { activeId: "", items: [], runMap: {} });
-  const [sidebarOpen, setSidebarOpen] = useState(() => {
-    try { return localStorage.getItem(UI_STATE) !== "closed"; } catch { return true; }
-  });
-  const [search, setSearch] = useState("");
   const [selected, setSelected] = useState("");
+  const [draftEnabled, setDraftEnabled] = useState(false);
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [pending, setPending] = useState("");
-  const bottomRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  const busyRef = useRef(false);
+  const [followUp, setFollowUp] = useState(false);
+  const [quantities, setQuantities] = useState<Record<string, string>>({});
+  const [review, setReview] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const active = useRef<AbortController | null>(null);
+  const historyVersion = useRef(0);
+  const run = runs.find(item => item.id === selected) ?? runs[0];
 
-  const persist = useCallback((value: SavedState) => {
-    setState(value);
-    try { localStorage.setItem(STORAGE, JSON.stringify(value)); } catch { /* abaikan */ }
-  }, []);
-  const toggleSidebar = () => setSidebarOpen(prev => {
-    const next = !prev;
-    try { localStorage.setItem(UI_STATE, next ? "open" : "closed"); } catch { /* abaikan */ }
-    return next;
-  });
+  useEffect(() => {
+    const controller = new AbortController();
+    const version = ++historyVersion.current;
+    void accountRequest<History>("/agent/runs", { signal: controller.signal })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        setDraftEnabled(data.draft_enabled);
+        if (version === historyVersion.current) setRuns(data.runs);
+      })
+      .catch(error => { if (!controller.signal.aborted) setError(message(error)); });
+    return () => controller.abort();
+  }, [revision]);
+  useEffect(() => () => active.current?.abort(), []);
 
-  const load = useCallback(async () => {
+  function message(error: unknown) {
+    return error instanceof Error ? error.message : "Tugas gagal dijalankan.";
+  }
+
+  function saveRun(update: Run) {
+    historyVersion.current++;
+    setRuns(items => [update, ...items.filter(item => item.id !== update.id)].slice(0, 30));
+    setSelected(update.id);
+  }
+
+  async function perform(label: string, task: (signal: AbortSignal) => Promise<void>) {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(label);
+    setError("");
     try {
-      const data = await accountRequest<{ mode: string | null; runs: Run[] }>("/agent/runs");
-      setMode(data.mode);
-      setRuns(data.runs);
-      setState(prev => {
-        const saved = prev.items.length ? prev : readState();
-        const base: SavedState = saved ?? { activeId: "", items: [], runMap: {} };
-        const runMap = { ...base.runMap };
-        const items = base.items.map(c => ({ ...c }));
-        let activeId = base.activeId;
-        const oldest = [...data.runs].reverse()[0];
-        if (!items.length) {
-          const id = uid();
-          items.push({ id, title: oldest ? titleOf(oldest.instruction) : "Percakapan baru", created_at: oldest?.created_at ?? new Date().toISOString() });
-          activeId = id;
-        }
-        if (!items.some(c => c.id === activeId)) activeId = items[0].id;
-        for (const run of [...data.runs].reverse()) {
-          if (!runMap[run.id]) runMap[run.id] = activeId;
-        }
-        const next = { activeId, items, runMap };
-        try { localStorage.setItem(STORAGE, JSON.stringify(next)); } catch { /* abaikan */ }
-        return next;
-      });
-    } catch (e) { setError(e instanceof Error ? e.message : "Riwayat percakapan gagal dimuat."); }
-  }, []);
-  useEffect(() => { void load(); }, [load]);
-
-  const activeRuns = useMemo(() => runs.filter(r => state.runMap[r.id] === state.activeId).reverse(), [runs, state.activeId, state.runMap]);
-  const conversations = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const r of runs) { const cid = state.runMap[r.id]; if (cid) counts[cid] = (counts[cid] ?? 0) + 1; }
-    return state.items
-      .filter(c => counts[c.id] || c.id === state.activeId)
-      .map(c => ({ ...c, count: counts[c.id] ?? 0, last: runs.find(r => state.runMap[r.id] === c.id)?.created_at ?? c.created_at }))
-      .sort((a, b) => b.last.localeCompare(a.last));
-  }, [runs, state.items, state.runMap, state.activeId]);
-  const filtered = useMemo(() => conversations.filter(c => c.title.toLowerCase().includes(search.trim().toLowerCase())), [conversations, search]);
-
-  useEffect(() => {
-    if (!selected && !busy) bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [activeRuns.length, busy, pending, selected, state.activeId]);
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 128) + "px";
-  }, [text, sidebarOpen]);
-
-  function newConversation() {
-    const conv: Conversation = { id: uid(), title: "Percakapan baru", created_at: new Date().toISOString() };
-    persist({ ...state, activeId: conv.id, items: [conv, ...state.items].slice(0, 30) });
-    setSelected("");
-    setText("");
-    setError("");
-    inputRef.current?.focus();
-    if (window.innerWidth < 1024) setSidebarOpen(false);
-  }
-  function selectConversation(id: string) {
-    persist({ ...state, activeId: id });
-    setSelected("");
-    setError("");
-    if (window.innerWidth < 1024) setSidebarOpen(false);
-  }
-  function deleteConversation(id: string) {
-    const runMap = { ...state.runMap };
-    for (const key of Object.keys(runMap)) if (runMap[key] === id) delete runMap[key];
-    const items = state.items.filter(c => c.id !== id);
-    const activeId = state.activeId === id ? (items[0]?.id ?? uid()) : state.activeId;
-    if (!items.some(c => c.id === activeId)) items.unshift({ id: activeId, title: "Percakapan baru", created_at: new Date().toISOString() });
-    persist({ activeId, items, runMap });
-    setSelected("");
-  }
-
-  async function send(instruction: string) {
-    const clean = instruction.trim();
-    if (clean.length < 3 || busyRef.current) return;
-    busyRef.current = true;
-    let activeId = state.activeId;
-    if (!activeId || !state.items.some(c => c.id === activeId)) {
-      activeId = uid();
-      persist({ ...state, activeId, items: [{ id: activeId, title: titleOf(clean), created_at: new Date().toISOString() }, ...state.items] });
+      await task(controller.signal);
+    } catch (error) {
+      if (!controller.signal.aborted) setError(message(error));
+    } finally {
+      if (active.current === controller) active.current = null;
+      if (!controller.signal.aborted) setBusy("");
     }
-    setBusy(true);
-    setPending(clean);
-    setText("");
-    setError("");
-    setSelected("");
-    if (inputRef.current) inputRef.current.style.height = "auto";
-    inputRef.current?.focus();
-    try {
-      const run = await accountRequest<Run>("/agent/runs", { method: "POST", body: JSON.stringify({ instruction: clean }) }, 180000);
-      setRuns(list => [run, ...list].slice(0, 30));
-      setState(prev => {
-        const active = prev.items.find(c => c.id === prev.activeId);
-        const items = active && (active.title === "Percakapan baru" || !active.title)
-          ? prev.items.map(c => c.id === active.id ? { ...c, title: titleOf(clean) } : c)
-          : prev.items;
-        const next = { ...prev, items, runMap: { ...prev.runMap, [run.id]: activeId } };
-        try { localStorage.setItem(STORAGE, JSON.stringify(next)); } catch { /* abaikan */ }
-        return next;
-      });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Tugas gagal dijalankan.");
-      await load();
-    } finally { setPending(""); setBusy(false); busyRef.current = false; inputRef.current?.focus(); }
-  }
-  function submit(event: FormEvent) { event.preventDefault(); void send(text); }
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(text); }
-  }
-  function focusRun(id: string) {
-    setSelected(id);
-    document.getElementById(`chat-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
-  const modeLabel = mode === "llm" ? "AI aktif" : mode === "simulasi" ? "Mode simulasi" : "Belum dikonfigurasi";
-  const modeTone = mode === "llm" ? "ok" : mode === "simulasi" ? "warn" : "bad";
+  async function selectRun(id: string) {
+    setSelected(id); setReview(null); setQuantities({});
+    await perform("Memuat riwayat tugas", async signal => {
+      const current = await accountRequest<Run>("/agent/runs/" + id, { signal });
+      if (!signal.aborted) saveRun(current);
+    });
+  }
 
-  return <div className="reveal flex h-[calc(100dvh-8.5rem)] min-h-[560px] overflow-hidden rounded-2xl border border-line/70 bg-surface-soft shadow-lg shadow-ink/5 dark:border-line dark:bg-surface/90">
-    {/* Sidebar percakapan dinamis */}
-    <aside aria-label="Daftar percakapan Asisten AI"
-      className={`hidden shrink-0 overflow-hidden border-r border-line/70 bg-[#f4f6f1] transition-[width,opacity] duration-300 ease-out dark:bg-[#1a2622] lg:block ${sidebarOpen ? "w-68 opacity-100" : "w-0 border-r-0 opacity-0"}`}>
-      <div className="flex h-full w-68 flex-col p-3">
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={newConversation}
-            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-teal px-3 py-2.5 text-xs font-bold text-white shadow-sm transition hover:opacity-90 active:scale-[.98]">
-            <Plus /> Percakapan baru
-          </button>
-          <button type="button" onClick={toggleSidebar} aria-label="Tutup sidebar percakapan" title="Tutup sidebar"
-            className="grid size-9 shrink-0 place-items-center rounded-xl border border-line/80 bg-surface/80 text-ink/65 transition hover:border-teal hover:text-teal">
-            <PanelToggle open />
-          </button>
-        </div>
-        <label className="relative mt-3 block">
-          <span className="sr-only">Cari percakapan</span>
-          <svg viewBox="0 0 24 24" className="pointer-events-none absolute left-3 top-2.5 size-3.5 text-ink/45" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
-          </svg>
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Cari percakapan…"
-            className="w-full rounded-xl border border-line/80 bg-surface/90 py-2 pl-8 pr-3 text-xs outline-none transition placeholder:text-ink/45 focus:border-teal" />
-        </label>
-        <p className="mt-4 mb-1.5 px-1 text-[11px] font-bold uppercase tracking-wide text-ink/50">Riwayat · {conversations.length}</p>
-        <div className="flex-1 space-y-1 overflow-y-auto pr-0.5">
-          {!filtered.length && <p className="px-2 py-3 text-xs text-ink/50">Belum ada percakapan yang cocok.</p>}
-          {filtered.map(conv => (
-            <div key={conv.id} className={`group flex items-center gap-1 rounded-xl px-2 py-2 transition ${conv.id === state.activeId ? "bg-teal/12 text-teal" : "hover:bg-surface/80 dark:hover:bg-white/5"}`}>
-              <button type="button" onClick={() => selectConversation(conv.id)} className="flex min-w-0 flex-1 items-start gap-2 text-left">
-                <ChatIcon />
-                <span className="min-w-0 flex-1">
-                  <span className={`block truncate text-xs ${conv.id === state.activeId ? "font-bold" : "font-semibold"}`}>{conv.title}</span>
-                  <span className="mt-0.5 block text-[10px] text-ink/50">{stamp(conv.last)}{conv.count > 0 ? ` · ${conv.count} pesan` : ""}</span>
-                </span>
-              </button>
-              <button type="button" onClick={() => deleteConversation(conv.id)} aria-label={`Hapus percakapan ${conv.title}`} title="Hapus dari daftar"
-                className="grid size-6 shrink-0 place-items-center rounded-lg text-ink/40 opacity-0 transition hover:bg-alert/10 hover:text-alert group-hover:opacity-100 focus:opacity-100">
-                <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-              </button>
-            </div>
-          ))}
-        </div>
-        <div className="mt-2 rounded-xl border border-line/70 bg-surface/70 p-3 text-[11px] leading-relaxed text-ink/60 dark:bg-white/5">
-          <p className="font-bold text-ink">Persetujuan Owner</p>
-          <p className="mt-0.5">Asisten hanya membuat draft PO. Pesanan baru jadi setelah disetujui Owner.</p>
-        </div>
-      </div>
-    </aside>
+  async function send(instruction: string, items?: {product_id: string; quantity: number}[]) {
+    const prior = run && ["completed","waiting_approval"].includes(run.status) && run.result ? run.id : undefined;
+    await perform("Agen sedang menjalankan analisis", async signal => {
+      const body = {
+        instruction,
+        ...(followUp && prior ? { follow_up_run_id: prior } : {}),
+        ...(items?.length ? { items, ...(run?.result?.budget ? { budget: run.result.budget } : {}) } : {}),
+      };
+      const result = await accountRequest<Run>("/agent/runs", {
+        method: "POST", body: JSON.stringify(body), signal,
+      }, 75000);
+      if (signal.aborted) return;
+      saveRun(result); setText(""); setQuantities({}); setReview(null);
+    });
+  }
 
-    {/* Area percakapan utama */}
-    <div className="flex min-w-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line/70 bg-surface/90 px-4 py-3 dark:bg-surface">
-        <button type="button" onClick={toggleSidebar} aria-label={sidebarOpen ? "Tutup sidebar percakapan" : "Buka sidebar percakapan"}
-          title={sidebarOpen ? "Tutup sidebar" : "Buka sidebar"}
-          className="grid size-9 shrink-0 place-items-center rounded-xl border border-line/80 bg-surface text-ink/70 transition hover:border-teal hover:text-teal hidden lg:grid">
-          <PanelToggle open={sidebarOpen} />
-        </button>
-        <button type="button" onClick={newConversation} aria-label="Percakapan baru" title="Percakapan baru"
-          className="grid size-9 shrink-0 place-items-center rounded-xl bg-teal text-white transition hover:opacity-90 lg:hidden">
-          <Plus />
-        </button>
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-teal/12 text-teal"><Sparkle /></span>
-        <div className="min-w-0">
-          <p className="truncate text-sm font-bold">Asisten AI</p>
-          <p className="truncate text-xs text-ink/55">Beri tugas soal stok · draft menunggu persetujuan Owner</p>
-        </div>
-        <div className="ml-auto flex items-center gap-2">
-          {runs.some(r => r.status === "waiting_approval" && state.runMap[r.id] === state.activeId) &&
-            <Link to="/persetujuan" className="rounded-xl bg-signal/30 px-3 py-1.5 text-xs font-bold text-[#22312a] transition hover:bg-signal/50">Ada draft PO</Link>}
-          <Badge tone={modeTone}>{modeLabel}</Badge>
-        </div>
-      </div>
-      {mode === null && <p role="alert" className="border-b border-signal/40 bg-signal/20 px-4 py-2 text-sm">Agen belum dikonfigurasi. Isi <code>LLM_API_KEY</code> dan <code>LLM_MODEL</code> di backend.</p>}
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (text.trim().length >= 3) void send(text.trim());
+  }
 
-      <div className="flex-1 space-y-5 overflow-y-auto bg-[#f8faf5] px-4 py-5 sm:px-7 dark:bg-[#141d1a]">
-        {!activeRuns.length && !busy ? <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center text-center">
-          <span className="grid size-16 place-items-center rounded-2xl bg-teal/12 text-teal"><Sparkle className="size-8" /></span>
-          <h2 className="mt-5 text-xl font-extrabold">Halo, {user?.name.split(" ")[0] ?? "Owner"} 👋</h2>
-          <p className="mt-2 text-sm leading-relaxed text-ink/60">Saya bisa membantu mengecek stok, menganalisis penjualan, menghitung barang yang berisiko habis, dan menyiapkan draft pengadaan. Semua draft tetap menunggu persetujuan Owner.</p>
-          <div className="mt-6 grid w-full gap-2 sm:grid-cols-2">
-            {SUGGESTIONS.map(item => <button type="button" key={item} disabled={!mode} onClick={() => void send(item)}
-              className="rounded-xl border border-line bg-surface px-3.5 py-3 text-left text-xs font-semibold transition hover:border-teal hover:text-teal disabled:opacity-40">
-              {item}
-            </button>)}
-          </div>
-        </div> : <>
-          {activeRuns.map(run => <article key={run.id} id={`chat-${run.id}`} className={`space-y-3 scroll-mt-4 rounded-xl transition ${selected === run.id ? "bg-teal/5 p-2 -mx-2" : ""}`}>
-            <div className="flex justify-end">
-              <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-teal px-4 py-2.5 text-sm font-medium leading-relaxed text-white shadow-sm">{run.instruction}</div>
-            </div>
-            <div className="flex items-start gap-2.5">
-              <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-teal/12 text-teal"><Sparkle className="size-4" /></span>
-              <div className="min-w-0 max-w-[90%] flex-1">
-                <div className={`rounded-2xl rounded-bl-sm border px-4 py-3 text-sm leading-relaxed shadow-sm ${run.status === "failed" ? "border-alert/40 bg-alert/10" : "border-line/70 bg-surface dark:bg-white/5"}`}>
-                  <AnswerText text={run.answer || "Belum ada jawaban."} />
-                  {(run.plan.length > 0 || run.steps.length > 0) && <details className="mt-3 border-t border-line/70 pt-2 text-xs">
-                    <summary className="cursor-pointer font-semibold text-ink/60 hover:text-teal">Lihat aktivitas ({run.steps.length} langkah)</summary>
-                    {run.plan.length > 0 && <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-ink/70">{run.plan.map((step, i) => <li key={i}>{step}</li>)}</ol>}
-                    {run.steps.length > 0 && <ul className="mt-2 space-y-1.5 pl-1">
-                      {run.steps.map((step, i) => <li key={i} className="flex items-start gap-2">
-                        <span className={`mt-0.5 inline-block size-1.5 shrink-0 rounded-full ${step.ok ? "bg-teal" : "bg-alert"}`} />
-                        <span><b>{TOOL_LABEL[step.tool] ?? step.tool}</b>{step.ok ? "" : " (gagal)"} — <span className="text-ink/60">{step.summary}</span></span>
-                      </li>)}
-                    </ul>}
-                  </details>}
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {quickLinks(run).map(link => <Link key={link.to + link.label} to={link.to}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${link.label.includes("draft") ? "bg-teal text-white hover:opacity-90" : "border border-line bg-surface-soft text-ink/75 hover:border-teal hover:text-teal dark:bg-white/5"}`}>
-                      {link.label}
-                    </Link>)}
-                  </div>
-                </div>
-                <div className="mt-1.5 flex items-center gap-2 pl-1 text-[11px] text-ink/50">
-                  <span>{stamp(run.created_at)}</span>
-                  <Badge tone={STATUS[run.status].tone}>{STATUS[run.status].label}</Badge>
-                </div>
-              </div>
-            </div>
-          </article>)}
-          {busy && <article className="space-y-3">
-            <div className="flex justify-end"><div className="max-w-[85%] rounded-2xl rounded-br-sm bg-teal px-4 py-2.5 text-sm font-medium text-white">{pending}</div></div>
-            <div className="flex items-start gap-2.5">
-              <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-teal/12 text-teal"><Sparkle className="size-4" /></span>
-              <div className="rounded-2xl rounded-bl-sm border border-line/70 bg-surface px-4 py-3 text-sm text-ink/60 dark:bg-white/5">
-                <span className="inline-flex items-center gap-1.5"><span className="size-1.5 animate-bounce rounded-full bg-teal" /><span className="size-1.5 animate-bounce rounded-full bg-teal [animation-delay:.15s]" /><span className="size-1.5 animate-bounce rounded-full bg-teal [animation-delay:.3s]" /> Sedang membaca data toko…</span>
-              </div>
-            </div>
-          </article>}
-          {error && <p role="alert" className="rounded-xl bg-alert/10 px-4 py-2.5 text-xs font-semibold text-alert">{error}</p>}
-          <div ref={bottomRef} />
-        </>}
-      </div>
+  function submitQuantities(event: FormEvent) {
+    event.preventDefault();
+    const items = Object.entries(quantities).filter(([, value]) => value.trim())
+      .map(([product_id, value]) => ({ product_id, quantity: Number(value) }));
+    if (items.length === 0 || items.length > 20 || items.some(item => !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100000)) {
+      setError("Pilih 1–20 produk dan masukkan kuantitas bulat 1–100.000.");
+      return;
+    }
+    void send("Siapkan preview dari kuantitas yang saya pilih.", items);
+  }
 
-      <form onSubmit={submit} className="border-t border-line/60 bg-[#f6f8f3] px-3 pb-4 pt-3 sm:px-6 dark:border-line dark:bg-[#1b2925]">
-        <div className="mx-auto flex w-full max-w-3xl flex-col items-center gap-2.5">
-          <div className="flex w-full max-w-2xl flex-wrap items-center justify-center gap-1.5">
-            {COMPOSER_CHIPS.map(chip => <button type="button" key={chip.label} disabled={busy || !mode} onClick={() => void send(chip.prompt)}
-              className="rounded-full border border-[#d4dbd4] bg-[#f2f4ef] px-3.5 py-1.5 text-xs font-medium text-ink/70 transition-colors duration-200 active:opacity-70 disabled:opacity-40 dark:border-line dark:bg-white/5">
-              {chip.label}
-            </button>)}
-          </div>
-          <div className="flex w-full max-w-2xl items-end gap-2 rounded-[28px] border border-[#d4dbd4] bg-[#f2f4ef] px-3 py-2 dark:border-line dark:bg-[#24332d]">
-            <span className="grid size-8 shrink-0 place-items-center self-center rounded-full text-[#2a654d] dark:text-teal"><Sparkle className="size-[18px]" /></span>
-            <textarea ref={inputRef} rows={1} maxLength={1000} value={text} onChange={e => setText(e.target.value)} onKeyDown={onKeyDown}
-              aria-label="Instruksi untuk Asisten AI"
-              placeholder="Tanya stok, minta rekomendasi, atau ketik instruksi…"
-              className="max-h-32 min-h-[1.75rem] flex-1 resize-none overflow-y-auto bg-transparent py-1 text-sm leading-6 outline-none focus-visible:outline-none transition-[height] duration-200 ease-out placeholder:text-ink/45" />
-            <button type="submit" disabled={busy || !mode || text.trim().length < 3} aria-label="Kirim instruksi"
-              className="grid size-8 shrink-0 place-items-center self-center rounded-full bg-[#2a654d] text-white transition-colors duration-300 ease-out hover:bg-[#245543] active:scale-95 disabled:bg-[#c8d3cc] disabled:text-[#f2f4ef] dark:bg-teal dark:text-[#14201b]">
-              {busy ? <ButtonSpinner /> : <SendIcon />}
-            </button>
-          </div>
-          <p className="text-center text-[11px] text-ink/50">Enter untuk kirim · Shift+Enter untuk baris baru · Draft menunggu persetujuan Owner</p>
+  async function confirmDraft(supplier: string) {
+    if (!run || !draftEnabled || review !== supplier) return;
+    await perform("Memvalidasi ulang dan menyimpan draft", async signal => {
+      const draft = await accountRequest<Draft>("/agent/runs/" + run.id + "/draft", {
+        method: "POST", body: JSON.stringify({ supplier_id: supplier, action_id: run.id, confirm: true }), signal,
+      }, 35000);
+      if (!signal.aborted) {
+        saveRun({ ...run, status: "waiting_approval", drafts: [...run.drafts.filter(item => item.id !== draft.id), draft] });
+        setReview(null);
+      }
+    });
+  }
+
+  const result = run?.result;
+  const groups = new Map<string, Candidate[]>();
+  result?.suggestions.forEach(item => groups.set(item.supplier_id, [...(groups.get(item.supplier_id) ?? []), item]));
+  const names = new Map(result?.findings.map(item => [item.product_id, item.name]));
+  const suppliers = new Map<string, string>(Object.entries(result?.supplier_names ?? {}));
+  result?.findings.forEach(item => {
+    if (item.supplier_id && item.supplier_name) suppliers.set(item.supplier_id, item.supplier_name);
+  });
+  const canFollow = !!run && ["completed","waiting_approval"].includes(run.status) && !!result;
+
+  return <div className="space-y-5">
+    <header><h1 className="text-2xl font-extrabold">Asisten AI</h1><p className="text-ink/60">Analisis stok dan siapkan usulan pengadaan untuk ditinjau.</p></header>
+    <Card>
+      <form onSubmit={submit} className="space-y-3">
+        <label htmlFor="task" className="block text-sm font-bold">Instruksi</label>
+        <textarea id="task" rows={3} maxLength={1000} value={text} onChange={e => setText(e.target.value)}
+          placeholder="Contoh: analisis produk: beras, 30 hari" className="w-full rounded-lg border border-line bg-paper p-3" />
+        <div className="flex flex-wrap gap-2">{HINTS.map(hint =>
+          <button type="button" key={hint} disabled={!!busy} onClick={() => setText(hint)}
+            className="rounded-lg border border-line px-3 py-2 text-left text-sm hover:border-teal">{hint}</button>)}</div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {canFollow && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={followUp} onChange={e => setFollowUp(e.target.checked)} /> Gunakan konteks hasil yang dipilih</label>}
+          <button disabled={!!busy || text.trim().length < 3} className="rounded-lg bg-teal px-5 py-2.5 font-semibold text-white disabled:opacity-40">{busy ? <ButtonSpinner /> : "Jalankan analisis"}</button>
         </div>
       </form>
+      {busy && <p role="status" className="mt-3 text-sm">{busy}</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-alert">{error}</p>}
+    </Card>
+
+    <div className="grid items-start gap-4 lg:grid-cols-3">
+      {run && <Card className="min-w-0 space-y-4 lg:col-span-2">
+        <CardTitle title="Hasil" hint={run.instruction} right={<Badge tone={STATUS[run.status].tone}>{STATUS[run.status].label}</Badge>} />
+        <p>{run.answer || "Hasil belum tersedia."}</p>
+        {run.mode === "simulasi" && <p className="text-sm text-ink/60">Rencana lokal dengan data operasional.</p>}
+        {result ? <>
+          <details><summary className="cursor-pointer font-semibold">Rencana dan hasil langkah</summary>
+            <ol className="list-decimal space-y-2 pl-5 text-sm">{result.plan.map(step => <li key={step.id}>
+              {step.objective} <span className={step.status === "failed" ? "text-alert" : "text-ink/60"}>{step.summary}</span>
+            </li>)}</ol></details>
+          {result.warnings.map(warning => <p key={warning} className="text-sm text-ink/65">{warning}</p>)}
+          {result.inventory_valuation !== null && <p className="text-sm">Nilai stok pada {result.findings.length} produk yang diperiksa: {rupiah(Number(result.inventory_valuation))}.</p>}
+          {result.revenue && <p className="text-sm">Pendapatan tercatat {result.revenue.start} s.d. {result.revenue.end}: {rupiah(Number(result.revenue.total))} dari {result.revenue.recorded_transactions} transaksi.</p>}
+          {result.procurement && <p className="text-sm">{result.procurement.orders} PO dibuat {result.procurement.created_from} s.d. {result.procurement.created_through}.
+            PO diterima sebagian {result.procurement.statuses.approved_partially_received ?? 0}, lengkap {result.procurement.statuses.approved_received ?? 0}.
+            Nilai sisa pengadaan disetujui {rupiah(Number(result.procurement.outstanding_approved_value))}.</p>}
+          {!!result.suppliers.length && <ul className="space-y-1 text-sm">{result.suppliers.map((supplier, i) => <li key={supplier.supplier_id}>
+            Pemasok {i + 1} ({suppliers.get(supplier.supplier_id) ?? supplier.supplier_id.slice(0, 8)}): penerimaan pertama rata-rata {supplier.observed_lead_time.first.average_days ?? "belum tersedia"} hari ({supplier.observed_lead_time.first.count} sampel). Penerimaan lengkap {supplier.observed_lead_time.complete.average_days ?? "belum tersedia"} hari ({supplier.observed_lead_time.complete.count} sampel).
+          </li>)}</ul>}
+          {result.movement_total !== null && <details><summary>{result.movements.length} dari {result.movement_total} pergerakan dalam cakupan</summary>
+            <ul className="pl-4 text-sm">{result.movements.map((item, index) => <li key={index}>
+              {names.get(item.product_id) ?? "Produk"} · {({in:"Masuk",out:"Keluar",adjustment:"Penyesuaian"})[item.type]} {item.qty} · {new Date(item.created_at).toLocaleDateString("id-ID",{timeZone:"Asia/Jakarta"})}
+            </li>)}</ul></details>}
+          {!!result.findings.length && <form onSubmit={submitQuantities} className="space-y-2">
+            <h3 className="font-semibold">Kondisi produk</h3>
+            <ul className="divide-y divide-line text-sm">{result.findings.map(item => <li key={item.product_id} className="flex flex-wrap items-start justify-between gap-2 py-2">
+              <div><strong>{item.name}</strong> · {item.sku}<p>Stok {item.stock} {item.unit}, minimum {item.minimum}. Kedaluwarsa {item.expired_units}, dekat kedaluwarsa {item.near_expiry_units}.</p>
+                <p>Penjualan tercatat {item.recorded_units} · {item.observed_start ?? "Awal pengamatan belum tersedia"} s.d. {item.period_end}.</p>
+                <p>Prediksi {item.forecast_daily == null ? "belum tersedia" : item.forecast_daily + " per hari"}. Sisa PO {item.ordered_remaining}, belum dipesan {item.approved_unordered}, dalam draft {item.draft_quantity}.</p>
+                <p>Lead time konfigurasi {item.configured_lead_days ?? "belum tersedia"} hari.{item.batch_mismatch ? " Jumlah batch perlu diperiksa." : ""}</p>
+              </div>
+              <label className="text-xs">Jumlah untuk preview<input className="block w-24 rounded border border-line bg-paper px-2 py-1" type="number" min={1} max={100000} step={1} aria-label={"Jumlah " + item.name} value={quantities[item.product_id] ?? ""} onChange={e => setQuantities(old => ({ ...old, [item.product_id]: e.target.value }))} /></label>
+            </li>)}</ul>
+            <button disabled={!!busy || !Object.values(quantities).some(Boolean)} className="rounded border border-line px-3 py-2 text-sm disabled:opacity-50">Buat preview dari kuantitas pilihan</button>
+          </form>}
+          {!!result.held.length && <div><h3 className="font-semibold">Perlu ditinjau</h3><ul className="list-disc pl-5 text-sm">
+            {result.held.map((item, i) => <li key={i}>{item.product_id && names.get(item.product_id) ? names.get(item.product_id) + ": " : ""}{item.reason}</li>)}
+          </ul></div>}
+          {!!groups.size && <div className="space-y-3">
+            <h3 className="font-semibold">Preview draft</h3>
+            <p className="text-sm">Estimasi {rupiah(Number(result.estimate))}{result.budget !== null ? " · batas " + rupiah(Number(result.budget)) : ""}</p>
+            {!draftEnabled && <p className="text-sm text-ink/60">Penyimpanan draft dari agen menunggu verifikasi database. Preview tetap bisa ditinjau.</p>}
+            {[...groups].map(([supplier, items]) => {
+              const draft = run.drafts.find(row => row.supplier_id === supplier);
+              return <section key={supplier} className="space-y-2 rounded-lg border border-line p-3">
+                <h4 className="font-semibold">{suppliers.get(supplier) ?? "Pemasok"} · {supplier.slice(0, 8)}</h4>
+                <ul className="text-sm">{items.map(item => <li key={item.product_id}>{item.name}: {item.quantity} × {rupiah(Number(item.unit_cost))} · {BASIS[item.basis]}</li>)}</ul>
+                {draft ? <Link className="font-semibold text-teal" to="/pengadaan">{draft.code} · Lihat pengadaan</Link>
+                  : draftEnabled && result.preview_available && (review === supplier
+                    ? <div className="flex flex-wrap gap-3"><button type="button" disabled={!!busy} onClick={() => void confirmDraft(supplier)} className="font-semibold text-teal">Konfirmasi simpan draft pemasok ini</button>
+                      <button type="button" onClick={() => setReview(null)} className="text-sm">Batal</button></div>
+                    : <button type="button" disabled={!!busy} className="font-semibold text-teal" onClick={() => setReview(supplier)}>Tinjau penyimpanan draft</button>)}
+              </section>;
+            })}
+          </div>}
+        </> : <>
+          {!!run.plan.length && <ol className="list-decimal pl-5 text-sm">{run.plan.map((step, index) => <li key={index}>{step}</li>)}</ol>}
+          {run.status === "waiting_approval" && <Link to="/pengadaan" className="font-semibold text-teal">Lihat pengadaan</Link>}
+        </>}
+      </Card>}
+      <Card className="min-w-0"><CardTitle title="Tugas saya" right={<button type="button" disabled={!!busy} onClick={() => setRevision(n => n + 1)} className="text-sm text-teal">Muat ulang</button>} />
+        <ul className="space-y-1">{runs.map(item => <li key={item.id}>
+          <button disabled={!!busy} onClick={() => void selectRun(item.id)} aria-pressed={item.id === run?.id} className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-paper">
+            <span className="line-clamp-2">{item.instruction}</span>
+            <span className="text-xs text-ink/60">{new Date(item.created_at).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "short", timeStyle: "short" })}</span>
+          </button>
+        </li>)}</ul>
+      </Card>
     </div>
   </div>;
 }

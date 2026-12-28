@@ -1,0 +1,23 @@
+-- RECOVERY TEMPLATE ONLY: NOT A READY-TO-RUN RESTORATION.
+-- 1. BEFORE 012, run phase_4a0_lockdown_preflight.sql read-only and save its
+--    complete table + per-column ACL rows (grantee, grantor, privilege_type,
+--    is_grantable), role memberships, owners and policies privately.
+--    Snapshot separately AFTER 012. Missing baseline => STOP; do not guess.
+-- 2. Compare explicit ACL rows on products, sales, inventory_products for
+--    PUBLIC, anon, authenticated. Include owner implicit/default ACLs and
+--    account for grant-option chains and effective inherited privileges.
+-- 3. An authorized DBA prepares and reviews exact inverse GRANT/REVOKE commands
+--    for only the ACL entries that differ, in grantor/dependency order. Retain
+--    original grantors and grant options where possible; if not, STOP and plan
+--    role-aware recovery. Never revoke unrelated role grants or use GRANT ALL.
+--    Examples below are placeholders and intentionally not executable:
+--      GRANT SELECT (<snapshot_column>) ON public.<snapshot_relation>
+--        TO <snapshot_grantee> [WITH GRANT OPTION];
+--      REVOKE SELECT (<new_only_column>) ON public.<snapshot_relation>
+--        FROM <new_only_grantee>;
+--    Table SELECT must be restored only if that exact table ACL was present.
+-- 4. Execute the reviewed inverse as a transaction. Compare explicit and
+--    effective ACLs to the saved snapshot and check application compatibility.
+--    No owner, RLS, function definitions, data or unrelated ACL changes.
+-- WARNING: restoring the old ACL can reopen staff/anonymous financial access.
+-- Coordinate a maintenance window and alternative safe access before rollback.

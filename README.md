@@ -1,6 +1,6 @@
 # StockPilot AI
 
-Foundation Phase 1 untuk tim pada branch revan. Frontend React memakai Supabase Auth, FastAPI mengatur daftar akun serta pembuatan akun staf. Dashboard dan modul operasional lama merupakan pratinjau data contoh.
+Foundation Phase 1 untuk tim pada branch revan. Frontend React memakai Supabase Auth, FastAPI mengatur daftar akun serta pembuatan akun staf. Dashboard dan modul operasional membaca Supabase melalui FastAPI.
 
 ## Menjalankan lokal
 
@@ -17,7 +17,7 @@ Saat deployment, gunakan HTTPS untuk frontend dan API. Tetapkan VITE_API_URL saa
 
 | Peran | Daftar akun | Buat akun staf | Persetujuan PO |
 |---|---|---|---|
-| Owner | Ya | Tidak | Ya, modul masih simulasi |
+| Owner | Ya | Tidak | Ya, melalui RPC keputusan Owner |
 | Admin | Ya | Ya | Baca |
 | Staf | Tidak | Tidak | Tidak |
 
@@ -78,3 +78,9 @@ Tes: `backend\.venv\Scripts\python -m unittest backend.test_accounts backend.tes
 ## Phase 2 operasional
 
 Panduan modul dan endpoint ada di docs/PHASE_2_IMPLEMENTATION.md. Review migration 005 dan 006 serta preflight melalui docs/PHASE_2_DATABASE_REVIEW.md sebelum mengaktifkan modul operasional. Tes: backend\.venv\Scripts\python -m unittest backend.test_accounts backend.test_operations. Skenario staging ada di docs/PHASE_2_MANUAL_TESTING.md.
+
+## Phase 3 · Pengadaan
+
+Buka Purchase Order untuk membuat draft, menandai pesanan dan menerima barang. Keputusan Owner tetap tersedia di Persetujuan PO. Review migration 008 dan cek katalog sebelum deployment. Lihat [implementasi](docs/PHASE_3_IMPLEMENTATION.md), [review database](docs/PHASE_3_DATABASE_REVIEW.md) dan [hasil uji](docs/PHASE_3_TEST_REPORT.md).
+
+Status Phase 3: kode pengadaan memerlukan migration 008 dan belum diverifikasi pada database bersama. Review docs/PHASE_3_DATABASE_REVIEW.md, docs/PHASE_3_TEST_REPORT.md, dan docs/PHASE_3_MANUAL_TESTING.md sebelum deployment. Laporan memakai sampel maksimal 100 baris per sumber; run jadwal hanya mencatat waktu dan belum menjalankan pekerjaan otomatis.

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Badge, Card, CardTitle, Modal, Skeleton } from "../components/ui";
+import { Badge, Card, CardTitle, Modal, Skeleton, confirmDialog } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 
@@ -111,7 +111,7 @@ export default function Schedule() {
     }
   }
   async function remove(id: string) {
-    if (!window.confirm("Hapus jadwal ini?")) return;
+    if (!(await confirmDialog("Hapus jadwal ini?"))) return;
     setError("");
     try {
       await accountRequest<{ ok: boolean }>("/schedules/" + id, { method: "DELETE" });
@@ -145,8 +145,8 @@ export default function Schedule() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold sm:text-3xl">Jadwal Otomatis</h1>
-          <p className="text-sm text-ink/60">Atur tugas rutin toko agar pengecekan stok, batch, dan laporan berjalan terjadwal.</p>
+          <h1 className="text-2xl font-extrabold">Jadwal Otomatis</h1>
+          <p className="text-sm text-ink/60">Simpan jadwal dan catat waktu pelaksanaan tugas secara manual.</p>
         </div>
         {canEdit && <button onClick={() => setForm(empty())} className="inline-flex items-center gap-2 rounded-full bg-teal px-4 py-2 text-sm font-semibold text-white hover:-translate-y-0.5 hover:shadow-md transition">+ Tambah jadwal</button>}
       </div>
@@ -178,11 +178,11 @@ export default function Schedule() {
                 </div>
                 <p className="mt-1 text-sm text-ink/60">{j.type} • {j.freq === "harian" ? `Setiap hari ${j.time}` : `Setiap ${j.day} ${j.time}`}</p>
                 {j.note && <p className="mt-1 text-sm text-ink/55">{j.note}</p>}
-                <p className="mt-2 text-xs text-ink/45">Terakhir dijalankan: {j.lastRun}</p>
+                <p className="mt-2 text-xs text-ink/45">Pelaksanaan terakhir dicatat: {j.lastRun}</p>
               </div>
-              {canEdit && <div className="flex shrink-0 flex-wrap gap-2">
+              {canEdit && <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                 <button onClick={() => void toggle(j.id)} className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm font-semibold">{j.active ? "Nonaktifkan" : "Aktifkan"}</button>
-                <button onClick={() => void markRun(j.id)} className="rounded-full bg-teal/10 px-3 py-1.5 text-sm font-semibold text-teal">Tandai jalan</button>
+                <button onClick={() => void markRun(j.id)} className="rounded-full bg-teal/10 px-3 py-1.5 text-sm font-semibold text-teal">Catat pelaksanaan</button>
                 <button onClick={() => setForm(j)} className="rounded-full bg-teal/10 px-3 py-1.5 text-sm font-semibold text-teal">Edit</button>
                 <button onClick={() => void remove(j.id)} className="rounded-full bg-alert/10 px-3 py-1.5 text-sm font-semibold text-alert">Hapus</button>
               </div>}

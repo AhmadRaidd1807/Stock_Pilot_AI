@@ -11,9 +11,13 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 if __package__:
+    from .analytics_engine import stock_status as classify_stock, expiry_status
     from .security import Caller, Headers
+    from .financial import FinancialJoinError, join_financial_rows, product_ids
 else:  # service Vercel dengan root "backend"
+    from analytics_engine import stock_status as classify_stock, expiry_status
     from security import Caller, Headers
+    from financial import FinancialJoinError, join_financial_rows, product_ids
 
 router = APIRouter(prefix="/api/v1")
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
@@ -102,6 +106,10 @@ async def rest(request, headers, method, path, **options):
         raise HTTPException(504, "Waktu tunggu database habis." + suffix)
     if code in ("PGRST000","PGRST001","PGRST002","PGRST003") or response.status_code == 503:
         raise HTTPException(503, "Layanan database atau pool koneksi Supabase belum tersedia." + suffix)
+    if code == "55P03":
+        raise HTTPException(409, "Coverage sedang sibuk; transaksi dibatalkan. Periksa kembali sebelum mencoba lagi.")
+    if code == "PT409":
+        raise HTTPException(409, "Kondisi PO telah berubah. Periksa status, sisa jumlah, dan riwayat penerimaan.")
     if code == "23505":
         raise HTTPException(409, "SKU, QR, atau identitas transaksi telah digunakan.")
     if code == "23503":
@@ -132,10 +140,43 @@ def pattern(text):
     return '"*' + escaped + '*"'
 
 
+
+PRODUCT_FIELDS = "id,sku,name,category,unit,supplier_id,min_stock,stock,qr_code,created_at,stock_status"
+PRODUCT_BASE_FIELDS = "id,sku,name,category,unit,supplier_id,min_stock,stock,qr_code,created_at"
+SALES_FIELDS = "id,product_id,batch_id,qty,sold_on,created_by,created_at"
+
+
+def product_write_response(row):
+    result = {key: value for key, value in row.items() if key in PRODUCT_BASE_FIELDS.split(",")}
+    stock, minimum = result.get("stock"), result.get("min_stock")
+    if isinstance(stock, int) and not isinstance(stock, bool) and isinstance(minimum, int) and not isinstance(minimum, bool):
+        result["stock_status"] = classify_stock(stock, minimum)
+    else:
+        result.update(saved=True, message="Produk tersimpan, tetapi status stok tidak tersedia. Periksa daftar sebelum mencoba lagi.")
+    return result
+
+
+async def attach_financials(request, headers, rows, kind):
+    """Join the selected page by ID; any missing/ambiguous RPC data fails closed."""
+    if not rows:
+        return rows
+    try:
+        ids = product_ids(rows)
+    except FinancialJoinError as error:
+        raise HTTPException(502, str(error)) from None
+    rpc = "manager_product_financials" if kind == "products" else "manager_sales_financials"
+    financials = await rest(request, headers, "POST", "rpc/" + rpc,
+                            json={"p_ids": ids, "p_limit": len(ids), "p_offset": 0})
+    try:
+        return join_financial_rows(rows, financials, kind)
+    except FinancialJoinError as error:
+        raise HTTPException(502, str(error)) from None
+
+
 def master_routes(name, table, schema, search_columns, sortable):
     def projection(role):
-        if name == "products" and role == "staf":
-            return "id,sku,name,category,unit,supplier_id,min_stock,stock,qr_code,created_at,stock_status"
+        if name == "products":
+            return PRODUCT_FIELDS
         return "*"
 
     @router.get("/" + name, name="list_" + name)
@@ -162,13 +203,17 @@ def master_routes(name, table, schema, search_columns, sortable):
                 params["product_id"] = f"eq.{product_id}"
             add_dates(params, "expiry_date", start, end)
         rows = await rest(request, headers, "GET", table, params=params)
+        if name == "products":
+            for row in rows:
+                row.pop("buy_price", None)
+            if caller.role in ("owner", "admin"):
+                rows = await attach_financials(request, headers, rows, "products")
         if name == "batches":
             today = datetime.now(Day).date()
             threshold = expiry_warning_days()
             for row in rows:
                 remaining = (date.fromisoformat(row["expiry_date"]) - today).days
-                row["status"] = ("Kedaluwarsa" if remaining < 0 else
-                                 "Mendekati kedaluwarsa" if remaining <= threshold else "Aman")
+                row["status"] = {"expired":"Kedaluwarsa","expiring":"Mendekati kedaluwarsa","safe":"Aman"}[expiry_status(remaining,threshold)]
         return rows
 
     @router.get("/" + name + "/{item_id}", name="detail_" + name)
@@ -176,13 +221,32 @@ def master_routes(name, table, schema, search_columns, sortable):
         rows = await rest(request, headers, "GET", table, params={"id": f"eq.{item_id}", "select": projection(caller.role)})
         if not rows:
             raise HTTPException(404, "Data tidak ditemukan.")
+        if name == "products":
+            rows[0].pop("buy_price", None)
+            if caller.role in ("owner", "admin"):
+                rows = await attach_financials(request, headers, rows, "products")
         return rows[0]
 
     @router.post("/" + name, status_code=201, name="create_" + name)
     async def create(body: schema, request: Request, caller: Caller, headers: Headers):
         manager(caller)
-        return (await rest(request, {**headers, "Prefer": "return=representation"}, "POST", table,
-                           json=body.model_dump(mode="json")))[0]
+        options = {"json": body.model_dump(mode="json")}
+        if name == "products":
+            # The financial RPC is deliberately not called after a successful write:
+            # a subsequent read failure must not make the client retry an insert.
+            options["params"] = {"select": PRODUCT_BASE_FIELDS}
+        rows = await rest(request, {**headers, "Prefer": "return=representation"}, "POST", "products" if name == "products" else table, **options)
+        if name == "products":
+            if not rows:
+                # A successful upstream response can be committed without a returned row.
+                # Do not invite a duplicate create by treating missing representation as failure.
+                return {"saved": True, "id": None,
+                        "message": "Produk tersimpan, tetapi detail tidak tersedia. Periksa daftar sebelum mencoba lagi."}
+            result = product_write_response(rows[0])
+            if not result.get("id"):
+                result.update(saved=True, message="Produk tersimpan, tetapi ID tidak tersedia. Periksa daftar sebelum mencoba lagi.")
+            return result
+        return rows[0]
 
     @router.patch("/" + name + "/{item_id}", name="update_" + name)
     async def update(item_id: UUID, body: dict, request: Request, caller: Caller, headers: Headers):
@@ -194,10 +258,15 @@ def master_routes(name, table, schema, search_columns, sortable):
             merged = schema.model_validate({**{key: old[key] for key in schema.model_fields}, **body})
         except ValidationError:
             raise HTTPException(422, "Nilai perubahan tidak valid.") from None
-        rows = await rest(request, {**headers, "Prefer": "return=representation"}, "PATCH", table,
-                          params={"id": f"eq.{item_id}"}, json=merged.model_dump(mode="json", include=set(body)))
+        params = {"id": f"eq.{item_id}"}
+        if name == "products":
+            params["select"] = PRODUCT_BASE_FIELDS
+        rows = await rest(request, {**headers, "Prefer": "return=representation"}, "PATCH", "products" if name == "products" else table,
+                          params=params, json=merged.model_dump(mode="json", include=set(body)))
         if not rows:
             raise HTTPException(404, "Data tidak ditemukan.")
+        if name == "products":
+            return product_write_response(rows[0])
         return rows[0]
 
 
@@ -213,7 +282,55 @@ def add_dates(params, column, start, end, timestamps=False):
         params["and"] = "(" + ",".join(bounds) + ")"
 
 
-master_routes("products", "inventory_products", Product, ("name", "sku"), ("name", "sku", "stock", "created_at"))
+@router.get("/product-identifiers/lookup")
+async def lookup_identifier(request: Request, caller: Caller, headers: Headers,
+                            code: Annotated[str, Query(min_length=1, max_length=240)]):
+    code = code.strip()
+    if not code or any(ord(c) < 32 or ord(c) == 127 for c in code):
+        raise HTTPException(422, "Kode tidak valid.")
+    # Identifiers are matched literally, never interpreted as URLs or query syntax.
+    matches = {}
+    for column in ("sku", "qr_code"):
+        rows = await rest(request, headers, "GET", "inventory_products_operational",
+                          params={"select": PRODUCT_FIELDS, column: "eq." + code, "limit": 2})
+        for row in rows:
+            clean = {key: row[key] for key in PRODUCT_FIELDS.split(",") if key in row}
+            try:
+                identity = str(UUID(str(clean["id"])))
+            except (KeyError, ValueError, TypeError, AttributeError):
+                raise HTTPException(502, "Identitas produk tidak valid.") from None
+            clean["id"] = identity
+            matches[identity] = clean
+    if len(matches) > 1:
+        raise HTTPException(409, "Kode cocok dengan beberapa produk. Periksa identifier.")
+    if not matches:
+        raise HTTPException(404, "Produk dengan kode ini tidak ditemukan.")
+    return next(iter(matches.values()))
+
+
+@router.get("/smart-inventory/fefo")
+async def fefo_candidate(request: Request, caller: Caller, headers: Headers, product_id: UUID):
+    today = datetime.now(Day).date()
+    rows = await rest(request, headers, "GET", "product_batches", params={
+        "select": "id,product_id,batch_code,expiry_date,qty",
+        "product_id": f"eq.{product_id}", "qty": "gt.0",
+        "expiry_date": f"gte.{today.isoformat()}", "order": "expiry_date.asc,id.asc", "limit": 1,
+    })
+    if not rows:
+        return {"batch": None}
+    row = rows[0]
+    try:
+        if len(rows) != 1 or UUID(str(row["product_id"])) != product_id or date.fromisoformat(row["expiry_date"]) < today:
+            raise ValueError()
+        UUID(str(row["id"]))
+        if not isinstance(row["qty"], int) or isinstance(row["qty"], bool) or row["qty"] <= 0 or not isinstance(row["batch_code"], str):
+            raise ValueError()
+    except (KeyError, ValueError, TypeError, AttributeError):
+        raise HTTPException(502, "Respons batch tidak valid.") from None
+    return {"batch": {key: row[key] for key in ("id","product_id","batch_code","expiry_date","qty")}}
+
+
+master_routes("products", "inventory_products_operational", Product, ("name", "sku"), ("name", "sku", "stock", "created_at"))
 master_routes("suppliers", "inventory_suppliers", Supplier, ("name", "contact"), ("name", "lead_time_days", "moq"))
 master_routes("batches", "inventory_batches", Batch, ("batch_code",), ("expiry_date", "batch_code", "qty"))
 
@@ -239,7 +356,8 @@ def history_routes(name, table, column):
     async def history(request: Request, caller: Caller, headers: Headers, product_id: UUID | None = None,
                       type: Literal["in", "out", "adjustment"] | None = None, start: date | None = None,
                       end: date | None = None, q: str = "", limit: Limit = 25, offset: Offset = 0):
-        fields = "*,products!inner(sku,name),product_batches(batch_code)"
+        fields = (SALES_FIELDS + ",products!inner(sku,name),product_batches(batch_code)"
+                  if table == "sales" else "*,products!inner(sku,name),product_batches(batch_code)")
         params = {"select": fields, "order": column + ".desc,id.desc", "limit": limit, "offset": offset}
         if product_id:
             params["product_id"] = f"eq.{product_id}"
@@ -248,7 +366,13 @@ def history_routes(name, table, column):
         if type and table == "stock_movements":
             params["type"] = "eq." + type
         add_dates(params, column, start, end, column == "created_at")
-        return await rest(request, headers, "GET", table, params=params)
+        rows = await rest(request, headers, "GET", table, params=params)
+        if table == "sales":
+            for row in rows:
+                row.pop("unit_price", None)
+            if caller.role in ("owner", "admin"):
+                rows = await attach_financials(request, headers, rows, "sales")
+        return rows
 
 
 history_routes("stock-movements", "stock_movements", "created_at")
@@ -257,9 +381,14 @@ history_routes("sales", "sales", "sold_on")
 
 @router.get("/sales/{item_id}")
 async def sale_detail(item_id: UUID, request: Request, caller: Caller, headers: Headers):
-    rows = await rest(request, headers, "GET", "sales", params={"id": f"eq.{item_id}", "select": "*,products(name,sku),product_batches(batch_code)"})
+    fields = SALES_FIELDS + ",products(name,sku),product_batches(batch_code)"
+    rows = await rest(request, headers, "GET", "sales", params={"id": f"eq.{item_id}", "select": fields})
     if not rows:
         raise HTTPException(404, "Penjualan tidak ditemukan.")
+    for row in rows:
+        row.pop("unit_price", None)
+    if caller.role in ("owner", "admin"):
+        rows = await attach_financials(request, headers, rows, "sales")
     return rows[0]
 
 
@@ -348,7 +477,56 @@ async def mark_schedule_run(item_id: UUID, request: Request, caller: Caller, hea
     return rows[0]
 
 
+class DashboardAttention(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    sku: str
+    name: str
+    stock: int
+    min_stock: int
+
+
+class DashboardActivity(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    type: str
+    qty: int
+    name: str
+    created_at: str
+
+
+class DashboardTrend(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    day: str
+    masuk: int
+    keluar: int
+    terjual: int
+
+
+class DashboardSummary(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    sku: int
+    low: int
+    empty: int
+    value: str | None
+    expiry_days: int
+    expiring: int
+    expired: int
+    units: int
+    revenue: str | None
+    attention: list[DashboardAttention]
+    activities: list[DashboardActivity]
+    trend: list[DashboardTrend]
+
+
 @router.get("/dashboard/summary")
 async def summary(request: Request, caller: Caller, headers: Headers, days: Annotated[int, Query(ge=1, le=90)] = 7):
     horizon = expiry_warning_days()
-    return await rest(request, headers, "POST", "rpc/inventory_summary", json={"p_days": days, "p_warning": horizon})
+    result = await rest(request, headers, "POST", "rpc/inventory_summary", json={"p_days": days, "p_warning": horizon})
+    if not isinstance(result, dict):
+        raise HTTPException(502, "Respons ringkasan dashboard tidak valid.")
+    # Treat every unrecognised field as untrusted, including nested fields.
+    if caller.role == "staf":
+        result = {**result, "value": None, "revenue": None}
+    try:
+        return DashboardSummary.model_validate(result).model_dump()
+    except ValidationError:
+        raise HTTPException(502, "Respons ringkasan dashboard tidak valid.") from None
