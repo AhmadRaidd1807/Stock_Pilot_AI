@@ -69,3 +69,33 @@ export const Skeleton = ({ variant }: { variant: "dashboard" | "table" | "list" 
 // Loading kecil di dalam tombol.
 export const ButtonSpinner = () =>
   <span role="status" aria-label="Memproses" className="inline-block size-5 animate-spin rounded-full border-2 border-current border-t-transparent align-middle" />;
+
+// Pengganti window.confirm: popup konfirmasi yang mengikuti tema.
+export function confirmDialog(message: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const make = (tag: string, className: string, text = "") => {
+      const el = document.createElement(tag); el.className = className; el.textContent = text; return el;
+    };
+    const dialog = make("dialog", "m-auto w-[min(24rem,calc(100%-2rem))] rounded-2xl border border-line bg-surface p-6 text-center text-ink shadow-2xl backdrop:bg-black/55") as HTMLDialogElement;
+    const no = make("button", "flex-1 rounded-full border border-line px-4 py-2.5 font-semibold", "Batal") as HTMLButtonElement;
+    const yes = make("button", "flex-1 rounded-full bg-teal px-4 py-2.5 font-semibold text-white", "Ya, lanjutkan") as HTMLButtonElement;
+    const actions = make("div", "mt-5 flex gap-3");
+    const done = (answer: boolean) => { dialog.close(); dialog.remove(); resolve(answer); };
+    no.type = yes.type = "button";
+    no.onclick = () => done(false);
+    yes.onclick = () => done(true);
+    dialog.oncancel = event => { event.preventDefault(); done(false); };
+    dialog.setAttribute("role", "alertdialog");
+    dialog.setAttribute("aria-label", message);
+    actions.append(no, yes);
+    dialog.append(
+      make("div", "mx-auto grid size-14 place-items-center rounded-full bg-signal/25 text-2xl font-extrabold", "?"),
+      make("h2", "mt-3 text-lg font-bold", "Konfirmasi"),
+      make("div", "mt-1 text-sm text-ink/70", message),
+      actions,
+    );
+    document.body.append(dialog);
+    dialog.showModal();
+    no.focus();
+  });
+}

@@ -1,3 +1,4 @@
+import { confirmDialog } from "./ui";
 import { supabase } from "../lib/supabase";
 import { accountRequest } from "../lib/accounts";
 import { useEffect, useState } from "react";
@@ -33,7 +34,7 @@ export default function ProductPhotoPreview({onApply}:{onApply:(fields:{name:str
     finally{bitmap?.close();}
   }
   async function analyze(){
-    if(!file || busy || !window.confirm("Foto akan dikirim ke provider AI yang dikonfigurasi untuk dianalisis. Lanjutkan?"))return;
+    if(!file || busy || !(await confirmDialog("Foto akan dikirim ke provider AI yang dikonfigurasi untuk dianalisis. Lanjutkan?")))return;
     setBusy(true);setError("");
     try{
       const session=await supabase?.auth.getSession();if(!session?.data.session)throw new Error("Sesi berakhir.");

@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Card, Modal, Skeleton } from "../components/ui";
+import { Card, Modal, Skeleton, confirmDialog } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 import { allPages, Batch, button, cents, decimal, fulfillmentLabel, input, Item, money, Order, Product, Supplier } from "../lib/procurement";
@@ -37,7 +37,7 @@ function DraftForm({order, suppliers, close, saved}: {order?:Order; suppliers:Su
   const change = (i:number, patch:Partial<ReturnType<typeof blank>>) => setLines(lines.map((line,n) => n === i ? {...line,...patch} : line));
   async function submit(e:FormEvent) {
     e.preventDefault();
-    if (!window.confirm("Simpan draft PO ini?")) return;
+    if (!(await confirmDialog("Simpan draft PO ini?"))) return;
     setBusy(true); setErr("");
     try {
       await write(base+(order ? "/"+order.id : ""), order ? "PATCH" : "POST", {supplier_id:supplier,reason,notes,items:lines,revision:order?.revision});
@@ -88,7 +88,7 @@ function Receiving({order,item,saved}: {order:Order;item:Item;saved:()=>void}) {
   const [busy,setBusy] = useState(false), [error,setError] = useState("");
   async function submit(e:FormEvent) {
     e.preventDefault();
-    if (!window.confirm("Catat penerimaan dan tambah stok produk ini?")) return;
+    if (!(await confirmDialog("Catat penerimaan dan tambah stok produk ini?"))) return;
     setBusy(true); setError("");
     try {
       const payload = {item_id:item.id,qty,batch_id:batch || null,note};
@@ -133,7 +133,7 @@ export default function PurchaseOrders() {
   },[offset,filters,reload,selected]);
   function filter(k:keyof typeof filters,v:string){setOffset(0);setSelected("");setFilters({...filters,[k]:v});}
   async function mark(order:Order) {
-    if(!window.confirm("Pesanan sudah disampaikan ke supplier?")) return;
+    if(!(await confirmDialog("Pesanan sudah disampaikan ke supplier?"))) return;
     setBusy(true);
     try{await write(base+"/"+order.id+"/order","POST");refresh();}catch(e){setError(message(e));}finally{setBusy(false);}
   }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Card, Skeleton, ButtonSpinner } from "../components/ui";
+import { Badge, Card, Skeleton, ButtonSpinner, confirmDialog } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 import { money } from "../lib/procurement";
@@ -35,7 +35,7 @@ export default function Approval() {
   async function act(order: PurchaseOrder, action: "approve" | "reject" | "refresh", total: string) {
     const note = (notes[order.id] ?? "").trim();
     if (action === "reject" && !note) return setMessage(`${order.code}: tulis alasan penolakan dulu.`);
-    if (!window.confirm("Konfirmasi tindakan untuk "+order.code+"?")) return;
+    if (!(await confirmDialog("Konfirmasi tindakan untuk "+order.code+"?"))) return;
     setBusy(order.id);
     setMessage("");
     try {

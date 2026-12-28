@@ -100,3 +100,51 @@ html.theme-fade, html.theme-fade * { transition: background-color .35s ease, col
   .stack td { display: flex; align-items: center; justify-content: space-between; gap: 1rem; white-space: normal; text-align: right; overflow-wrap: anywhere; }
   .stack td::before { content: attr(data-label); flex-shrink: 0; font-size: .85rem; opacity: .55; text-align: left; }
 }
+
+/* ===== Dropdown ===== */
+select:not([multiple]) {
+  appearance: none; cursor: pointer; min-height: 2.6rem; padding-right: 2.4rem !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237a9488' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right .8rem center; background-size: 1rem;
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
+select:hover:not(:disabled) { border-color: var(--color-teal); }
+/* Browser baru (Chrome/Edge): daftar pilihan ikut didesain dan beranimasi. Browser lain memakai daftar bawaan HP. */
+@supports (appearance: base-select) {
+  select:not([multiple]), select:not([multiple])::picker(select) { appearance: base-select; }
+  select:not([multiple]) { background-image: none; padding-right: .8rem !important; align-items: center; justify-content: space-between; gap: .5rem; }
+  select::picker-icon { content: "▾"; font-size: 1.05rem; color: var(--color-teal); transition: rotate .25s ease; }
+  select:open::picker-icon { rotate: 180deg; }
+  select::picker(select) {
+    margin-block: .35rem; padding: .35rem; min-width: anchor-size(width); max-width: calc(100vw - 2rem); max-height: min(18rem, 50dvh); overflow-y: auto;
+    border: 1px solid var(--color-line); border-radius: 1rem; background: var(--color-surface); color: var(--color-ink);
+    box-shadow: 0 16px 40px rgb(0 0 0 / .18);
+    opacity: 0; translate: 0 -8px; scale: .97; transform-origin: top;
+    transition: opacity .2s ease, translate .25s cubic-bezier(.22, 1, .36, 1), scale .25s cubic-bezier(.22, 1, .36, 1), overlay .2s allow-discrete, display .2s allow-discrete;
+  }
+  select:open::picker(select) { opacity: 1; translate: 0 0; scale: 1; }
+  @starting-style { select:open::picker(select) { opacity: 0; translate: 0 -8px; scale: .97; } }
+  select option { display: flex; align-items: center; gap: .5rem; min-height: 2.5rem; padding: .45rem .75rem; border-radius: .7rem; cursor: pointer; transition: background-color .15s ease, padding .15s ease; }
+  select option:hover, select option:focus-visible { background: color-mix(in srgb, var(--color-teal) 14%, transparent); padding-left: 1rem; outline: none; }
+  select option:checked { background: var(--color-teal); color: #fff; font-weight: 600; }
+  select option::checkmark { order: 1; margin-left: auto; }
+}
+
+/* ===== Alert & notifikasi ===== */
+p[role="alert"], p[role="status"] {
+  --tone: var(--color-teal);
+  display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin-block: .5rem; padding: .75rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent); border-left-width: 4px; border-radius: .9rem;
+  background: color-mix(in srgb, var(--tone) 10%, var(--color-surface)) !important; color: var(--color-ink) !important;
+  text-align: left; font-size: .93rem; animation: rise .35s cubic-bezier(.22, 1, .36, 1);
+}
+p[role="alert"] { --tone: var(--color-alert); }
+p[role="alert"]::before, p[role="status"]::before {
+  content: "✓"; flex: none; display: grid; place-items: center; width: 1.4rem; height: 1.4rem; border-radius: 50%;
+  background: var(--tone); color: var(--color-surface); font-weight: 800; font-size: .8rem;
+}
+p[role="alert"]::before { content: "!"; }
+p[role="status"]::before { content: "i"; }
+
+/* Pilihan supplier/produk di dalam popup memenuhi kolom */
+dialog label > div > input, dialog label > div > select { flex: 1 1 12rem; }

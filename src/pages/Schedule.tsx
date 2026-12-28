@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Badge, Card, CardTitle, Modal, Skeleton } from "../components/ui";
+import { Badge, Card, CardTitle, Modal, Skeleton, confirmDialog } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 
@@ -111,7 +111,7 @@ export default function Schedule() {
     }
   }
   async function remove(id: string) {
-    if (!window.confirm("Hapus jadwal ini?")) return;
+    if (!(await confirmDialog("Hapus jadwal ini?"))) return;
     setError("");
     try {
       await accountRequest<{ ok: boolean }>("/schedules/" + id, { method: "DELETE" });
