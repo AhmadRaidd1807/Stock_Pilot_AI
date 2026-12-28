@@ -21,5 +21,5 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     root.classList.toggle("dark", theme === "dark");
     try { localStorage.setItem("theme", theme); } catch { /* abaikan */ }
   }, [theme]);
-  return <ThemeCtx.Provider value={{ theme, toggle: () => setTheme((t) => (t === "dark" ? "light" : "dark")) }}>{children}</ThemeCtx.Provider>;
+  return <ThemeCtx.Provider value={{ theme, toggle: () => { const root = document.documentElement; root.classList.add("theme-fade"); window.setTimeout(() => root.classList.remove("theme-fade"), 450); setTheme((t) => (t === "dark" ? "light" : "dark")); } }}>{children}</ThemeCtx.Provider>;
 }

@@ -16,6 +16,7 @@ export default function Accounts() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [adding, setAdding] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -36,6 +37,7 @@ export default function Accounts() {
     try {
       const outcome = await accountRequest<{ audit: "pending" | "recorded"; message?: string }>("/users", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(form).entries())) });
       form.reset();
+      setAdding(false);
       setMessage(outcome.audit === "recorded" ? "Akun staf dibuat dan tercatat di Audit Log." : outcome.message || "Akun dibuat. Audit belum terkonfirmasi.");
       setPage(0);
       setRevision(n => n + 1);

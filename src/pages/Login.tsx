@@ -1,8 +1,9 @@
 import { Skeleton, ButtonSpinner } from "../components/ui";
 import { FormEvent, ReactNode, useState } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { configError, supportsPasskeys, supabase } from "../lib/supabase";
+import ThemeToggle from "../components/ThemeToggle";
 
 const field =
   "w-full rounded-xl border border-[#d3ded8] bg-white py-3 pl-11 pr-11 text-sm text-[#22312a] outline-none transition placeholder:text-[#22312a]/40 focus:border-[#2f6b58] focus:ring-2 focus:ring-[#2f6b58]/15";
@@ -21,15 +22,35 @@ export default function Login() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [method, setMethod] = useState(false);
-  if (user) return <Navigate to="/" replace />;
+  // true = user baru saja login dari halaman ini, jadi tampilkan notifikasi dulu
+  const [justLoggedIn, setJustLoggedIn] = useState(false);
+  const navigate = useNavigate();
+  if (user && !justLoggedIn) return <Navigate to="/" replace />;
   if (loading) return <Skeleton variant="login" />;
+  if (user) return (
+    <div className="grid min-h-dvh place-items-center p-6">
+      <div role="alertdialog" aria-modal="true" aria-labelledby="ok-title" aria-describedby="ok-text" className="reveal w-full max-w-sm rounded-3xl border border-line bg-surface p-8 text-center shadow-xl">
+        <div className="mx-auto grid size-14 place-items-center rounded-full bg-teal text-white">
+          <Icon className="h-7 w-7"><path d="M5 13l4 4L19 7" /></Icon>
+        </div>
+        <h1 id="ok-title" className="mt-4 text-xl font-extrabold">Login berhasil</h1>
+        <p id="ok-text" className="mt-2 text-sm text-ink/70">Anda masuk sebagai <b>{user.role}</b>.</p>
+        <button autoFocus onClick={() => navigate("/", { replace: true })} className="mt-6 w-full rounded-2xl bg-teal py-3 font-semibold text-white">OK</button>
+      </div>
+    </div>
+  );
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setErr(null);
-    try { setErr(await signIn(email, pw)); }
-    catch { setErr("Layanan login tidak dapat dihubungi."); }
+    setJustLoggedIn(true); // dipasang sebelum signIn karena sesi bisa masuk lebih dulu
+    try {
+      const message = await signIn(email, pw);
+      setErr(message);
+      if (message) setJustLoggedIn(false);
+    }
+    catch { setErr("Layanan login tidak dapat dihubungi."); setJustLoggedIn(false); }
     finally { setBusy(false); }
   }
 
@@ -38,10 +59,14 @@ export default function Login() {
     setMethod(true);
     setErr(null);
     setBusy(true);
+    setJustLoggedIn(true);
     try {
       const { error } = await supabase.auth.signInWithPasskey();
-      if (error) setErr("Login biometrik gagal. Masuk pakai password, atau aktifkan biometrik di Pengaturan dulu.");
-    } catch { setErr("Perangkat gagal memproses passkey."); }
+      if (error) {
+        setJustLoggedIn(false);
+        setErr("Login biometrik gagal. Masuk pakai password, atau aktifkan biometrik di Pengaturan dulu.");
+      }
+    } catch { setJustLoggedIn(false); setErr("Perangkat gagal memproses passkey."); }
     finally { setBusy(false); setMethod(false); }
   }
 

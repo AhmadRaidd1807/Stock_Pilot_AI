@@ -37,6 +37,14 @@ body { background: linear-gradient(135deg, #d5e3db 0%, #e9eeea 45%, #eee5d8 100%
 .dark .text-ink\/65 { color: rgb(241 246 244 / .84) !important; }
 .dark .text-ink\/70 { color: rgb(241 246 244 / .86) !important; }
 .dark .text-ink\/75 { color: rgb(241 246 244 / .88) !important; }
+/* Pelengkap mode gelap: tombol/pil gelap, overlay, banner, dan grafik */
+.dark .bg-ink { background-color: #2c4a3e; }
+.dark .bg-ink\/40, .dark .bg-ink\/45, .dark .bg-ink\/50 { background-color: rgb(0 0 0 / .65); }
+.dark .to-ink { --tw-gradient-to: #16231e; }
+.dark .recharts-wrapper [fill="#22312a"] { fill: #cfe3d9; }
+.dark .recharts-cartesian-axis-tick text { fill: rgb(241 246 244 / .75); }
+.dark .recharts-legend-item-text { color: var(--color-ink) !important; }
+.dark .recharts-default-tooltip { background: var(--color-surface) !important; border-color: var(--color-line) !important; }
 @layer base { :focus-visible { outline: 2px solid var(--color-teal); outline-offset: 2px; } }
 @keyframes reveal { from { opacity: 0; transform: translateY(18px) scale(.98); } }
 .reveal { animation: reveal .6s cubic-bezier(.22, 1, .36, 1) backwards; }
@@ -47,12 +55,51 @@ body { background: linear-gradient(135deg, #d5e3db 0%, #e9eeea 45%, #eee5d8 100%
 .reveal:nth-child(n+4) { animation-delay: .27s; }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } .animate-spin { animation: spin 1.2s linear infinite !important; } }
 
+/* ===== Animasi halus ===== */
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.96); } }
+@keyframes grow { from { transform: scaleX(0); } }
+@keyframes rowin { from { opacity: 0; transform: translateX(-8px); } }
+/* Isi halaman masuk bergantian dari atas ke bawah */
+.page-in { animation: fade .3s ease backwards; }
+.page-in > * > :not(.reveal):not(dialog) { animation: rise .5s cubic-bezier(.22, 1, .36, 1) backwards; }
+.page-in > * > :nth-child(2) { animation-delay: .06s; }
+.page-in > * > :nth-child(3) { animation-delay: .12s; }
+.page-in > * > :nth-child(n+4) { animation-delay: .18s; }
+/* Popup */
+dialog[open] { animation: pop .28s cubic-bezier(.22, 1, .36, 1); }
+dialog[open]::backdrop { animation: fade .25s ease; }
+/* Baris tabel muncul satu per satu */
+.stack tbody tr { animation: rowin .4s cubic-bezier(.22, 1, .36, 1) backwards; }
+.stack tbody tr:nth-child(2) { animation-delay: .04s; } .stack tbody tr:nth-child(3) { animation-delay: .08s; }
+.stack tbody tr:nth-child(4) { animation-delay: .12s; } .stack tbody tr:nth-child(5) { animation-delay: .16s; }
+.stack tbody tr:nth-child(n+6) { animation-delay: .2s; }
+.bar-grow { transform-origin: left; animation: grow .9s cubic-bezier(.22, 1, .36, 1) .15s backwards; }
+/* Tombol dan tautan terasa menekan */
+button, a { transition: transform .15s ease, background-color .2s ease, color .2s ease, border-color .2s ease, box-shadow .2s ease, opacity .2s ease; }
+button:active:not(:disabled) { transform: scale(.97); }
+/* Ganti tema: warna berubah pelan */
+html.theme-fade, html.theme-fade * { transition: background-color .35s ease, color .35s ease, border-color .35s ease !important; }
+
 /* HP */
+@keyframes sheet { from { transform: translateY(100%); } }
+@media (max-width: 639px) {
+  /* Filter memenuhi lebar layar */
+  .toolbar > *, .toolbar select, .toolbar input { flex: 1 1 100%; width: 100%; }
+  /* Popup jadi lembar dari bawah */
+  dialog { width: 100% !important; max-width: 100% !important; margin: auto 0 0 !important; max-height: 92dvh !important; border-radius: 1.25rem 1.25rem 0 0 !important; }
+  dialog[open] { animation: sheet .35s cubic-bezier(.22, 1, .36, 1); }
+  /* Tombol cukup besar untuk jempol */
+  main button, dialog button:not([aria-label="Tutup"]) { min-height: 2.5rem; }
+  table.stack { white-space: normal; }
+}
 @media (max-width: 767px) {
+  .page-in { min-width: 0; }
   input, select, textarea { font-size: 16px !important; max-width: 100%; } /* cegah zoom otomatis di iPhone */
   .stack thead { display: none; }
   .stack, .stack tbody, .stack tr { display: block; width: 100%; }
-  .stack tr { margin-bottom: .75rem; border: 1px solid var(--color-line); border-radius: 1rem; background: rgb(255 255 255 / .8); padding: .5rem .25rem; }
+  .stack tr { margin-bottom: .75rem; border: 1px solid var(--color-line); border-radius: 1rem; background: color-mix(in srgb, var(--color-surface) 80%, transparent); padding: .5rem .25rem; }
   .stack td { display: flex; align-items: center; justify-content: space-between; gap: 1rem; white-space: normal; text-align: right; overflow-wrap: anywhere; }
   .stack td::before { content: attr(data-label); flex-shrink: 0; font-size: .85rem; opacity: .55; text-align: left; }
 }

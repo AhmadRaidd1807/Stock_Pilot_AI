@@ -109,4 +109,3 @@ class OperationsTest(unittest.TestCase):
             self.assertNotIn("private upstream detail",response.text)
         with patch.dict("os.environ",EXPIRY_WARNING_DAYS="invalid"):
             self.assertEqual(self.client.get("/api/v1/dashboard/summary").status_code,500)
-
