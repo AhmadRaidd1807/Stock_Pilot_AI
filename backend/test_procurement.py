@@ -117,5 +117,5 @@ class ProcurementTest(unittest.TestCase):
             self.assertEqual(self.client.get("/api/v1/"+path+"?limit=100",headers=self.headers).json(),[])
         self.result = [{"id":UID}]
         self.client.post("/api/v1/schedules/"+UID+"/run",headers=self.headers).raise_for_status()
-        self.assertEqual(self.requests[-1].method,"PATCH")
-        self.assertEqual(set(json.loads(self.requests[-1].content)),{"last_run_at"})
+        self.assertTrue(self.requests[-1].url.path.endswith("/rpc/automation_run_now"))
+        self.assertEqual(json.loads(self.requests[-1].content),{"p_schedule":UID})

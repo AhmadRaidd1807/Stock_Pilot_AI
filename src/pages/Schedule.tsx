@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Badge, Card, CardTitle, Modal, Skeleton, confirmDialog } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
+import AutomationPanel from "../components/AutomationPanel";
 import { useAuth } from "../lib/auth";
 
 type Freq = "harian" | "mingguan" | "bulanan";
@@ -33,6 +34,9 @@ const TYPES = [
   "Ringkasan penjualan",
   "Buat draft PO otomatis",
   "Rekap pergerakan stok",
+  "Deteksi anomali stok",
+  "Briefing harian",
+  "Ringkasan bisnis mingguan",
 ];
 const DAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 
@@ -71,10 +75,12 @@ export default function Schedule() {
   const [error, setError] = useState("");
   const [form, setForm] = useState<Job | null>(null);
   const [saving, setSaving] = useState(false);
+  const [running, setRunning] = useState("");
+  const [version, setVersion] = useState(0);
   const [filter, setFilter] = useState<"semua" | "aktif" | "nonaktif">("semua");
 
-  async function load() {
-    setLoading(true);
+  async function load(quiet = false) {
+    if (!quiet) setLoading(true);
     setError("");
     try {
       const rows = await accountRequest<ApiJob[]>("/schedules?limit=100");
@@ -131,13 +137,18 @@ export default function Schedule() {
       setError(e instanceof Error ? e.message : "Gagal mengubah status jadwal.");
     }
   }
-  async function markRun(id: string) {
+  async function runNow(id: string) {
     setError("");
+    setRunning(id);
     try {
-      const row = await accountRequest<ApiJob>("/schedules/" + id + "/run", { method: "POST" });
-      setItems((prev) => prev.map((x) => x.id === id ? fromApi(row) : x));
+      const run = await accountRequest<{ status: string; error: string | null }>("/schedules/" + id + "/run", { method: "POST" });
+      if (run.status !== "succeeded") setError("Tugas belum berhasil: " + (run.error || "lihat riwayat eksekusi."));
+      await load(true);
+      setVersion((v) => v + 1);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Gagal menandai jadwal.");
+      setError(e instanceof Error ? e.message : "Gagal menjalankan jadwal.");
+    } finally {
+      setRunning("");
     }
   }
 
@@ -146,7 +157,7 @@ export default function Schedule() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold">Jadwal Otomatis</h1>
-          <p className="text-sm text-ink/60">Simpan jadwal dan catat waktu pelaksanaan tugas secara manual.</p>
+          <p className="text-sm text-ink/60">Tugas berjalan sendiri sesuai jadwal. Draft PO tetap menunggu persetujuan Owner.</p>
         </div>
         {canEdit && <button onClick={() => setForm(empty())} className="inline-flex items-center gap-2 rounded-full bg-teal px-4 py-2 text-sm font-semibold text-white hover:-translate-y-0.5 hover:shadow-md transition">+ Tambah jadwal</button>}
       </div>
@@ -178,11 +189,11 @@ export default function Schedule() {
                 </div>
                 <p className="mt-1 text-sm text-ink/60">{j.type} • {j.freq === "harian" ? `Setiap hari ${j.time}` : `Setiap ${j.day} ${j.time}`}</p>
                 {j.note && <p className="mt-1 text-sm text-ink/55">{j.note}</p>}
-                <p className="mt-2 text-xs text-ink/45">Pelaksanaan terakhir dicatat: {j.lastRun}</p>
+                <p className="mt-2 text-xs text-ink/45">Terakhir berhasil dijalankan: {j.lastRun}</p>
               </div>
               {canEdit && <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                 <button onClick={() => void toggle(j.id)} className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm font-semibold">{j.active ? "Nonaktifkan" : "Aktifkan"}</button>
-                <button onClick={() => void markRun(j.id)} className="rounded-full bg-teal/10 px-3 py-1.5 text-sm font-semibold text-teal">Catat pelaksanaan</button>
+                <button onClick={() => void runNow(j.id)} disabled={!!running} className="rounded-full bg-teal/10 px-3 py-1.5 text-sm font-semibold text-teal disabled:opacity-50">{running === j.id ? "Menjalankan..." : "Jalankan sekarang"}</button>
                 <button onClick={() => setForm(j)} className="rounded-full bg-teal/10 px-3 py-1.5 text-sm font-semibold text-teal">Edit</button>
                 <button onClick={() => void remove(j.id)} className="rounded-full bg-alert/10 px-3 py-1.5 text-sm font-semibold text-alert">Hapus</button>
               </div>}
@@ -191,6 +202,8 @@ export default function Schedule() {
           {!shown.length && <p className="py-8 text-center text-sm text-ink/50">Belum ada jadwal pada filter ini.</p>}
         </div>}
       </Card>
+
+      <AutomationPanel version={version} />
 
       {form && (
         <Modal title={form.id ? "Edit jadwal" : "Tambah jadwal"} onClose={() => { if (!saving) setForm(null); }}>
@@ -214,7 +227,7 @@ export default function Schedule() {
               <input type="time" required value={form.time} onChange={(e) => set("time", e.target.value)} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm" />
             </label>
             {form.freq !== "harian" && (
-              <label className="block text-sm font-semibold"><span className="mb-1 block">{form.freq === "bulanan" ? "Hari acuan" : "Hari"}</span>
+              <label className="block text-sm font-semibold"><span className="mb-1 block">{form.freq === "bulanan" ? "Hari pertama tiap bulan" : "Hari"}</span>
                 <select value={form.day} onChange={(e) => set("day", e.target.value)} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm">
                   {DAYS.map((d) => <option key={d} value={d}>{d}</option>)}
                 </select>

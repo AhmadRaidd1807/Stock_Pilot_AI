@@ -14,6 +14,7 @@ import Approval from "./pages/Approval";
 import Settings from "./pages/Settings";
 import Schedule from "./pages/Schedule";
 import Reports from "./pages/Reports";
+import Notifications from "./pages/Notifications";
 
 export default function App() {
   return (
@@ -36,6 +37,7 @@ export default function App() {
               <Route path="akun" element={<Accounts />} />
               <Route path="pengaturan" element={<Settings />} />
               <Route path="jadwal" element={<Schedule />} />
+              <Route path="notifikasi" element={<Notifications />} />
               <Route path="laporan" element={<Reports />} />
             </Route>
           </Routes>

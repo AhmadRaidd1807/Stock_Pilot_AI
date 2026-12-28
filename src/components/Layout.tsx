@@ -1,5 +1,6 @@
 import { Skeleton } from "../components/ui";
 import ThemeToggle from "./ThemeToggle";
+import NotificationBell from "./NotificationBell";
 import { useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
@@ -23,6 +24,7 @@ export const NAV = [
   { to: "/pergerakan", label: "Pergerakan stok", roles: ALL, ready: true },
   { to: "/jadwal", label: "Jadwal Otomatis", roles: OA, ready: true },
   { to: "/laporan", label: "Laporan", roles: ALL, ready: true },
+  { to: "/notifikasi", label: "Notifikasi", roles: ALL, ready: true },
 ];
 const ROLE_LABEL: Record<Role, string> = { Owner: "Pemilik Toko", Admin: "Admin Toko", Staf: "Staf Toko" };
 const ICONS: Record<string, string> = {
@@ -40,9 +42,10 @@ const ICONS: Record<string, string> = {
   "/pengaturan": "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4",
   "/jadwal": "M4 6h16v14H4zM4 10h16M9 15h6",
   "/laporan": "M5 20V10M12 20V4M19 20v-7",
+  "/notifikasi": "M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20h4",
 };
 const GROUPS: [string, string[]][] = [
-  ["", ["/", "/asisten"]],
+  ["", ["/", "/asisten", "/notifikasi"]],
   ["Stok", ["/persediaan", "/batch", "/pergerakan", "/supplier"]],
   ["Transaksi", ["/penjualan", "/pengadaan", "/persetujuan"]],
   ["Kelola", ["/akun", "/audit", "/jadwal", "/laporan", "/pengaturan"]],
@@ -88,7 +91,7 @@ export default function Layout() {
       <div className="sticky top-0 z-30 flex items-center gap-3 border-b border-white/70 bg-paper/90 px-4 py-3 backdrop-blur dark:border-line md:hidden">
         <button onClick={() => setMenu(true)} aria-label="Buka menu" aria-expanded={menu} className="rounded-xl bg-surface p-2 shadow-sm"><Icon d="M4 6h16M4 12h16M4 18h16" /></button>
         <div className="text-lg font-extrabold">Stock<span className="text-kardus">Pilot</span></div>
-        <div className="ml-auto"><ThemeToggle /></div>
+        <div className="ml-auto flex items-center gap-2"><NotificationBell /><ThemeToggle /></div>
       </div>
       {menu && <button aria-label="Tutup menu" onClick={() => setMenu(false)} className="fixed inset-0 z-40 bg-ink/40 md:hidden" />}
       <aside className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col gap-3 overflow-y-auto border-r border-white/70 bg-paper p-4 transition-all duration-300 dark:border-line md:visible md:sticky md:top-0 md:z-auto md:h-screen md:w-60 md:shrink-0 md:translate-x-0 md:bg-white/45 md:backdrop-blur md:dark:bg-surface/40 ${menu ? "visible translate-x-0 shadow-2xl" : "invisible -translate-x-full"}`}>
@@ -119,7 +122,7 @@ export default function Layout() {
             <p className="text-sm text-ink/55">{new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <div className="hidden md:block"><ThemeToggle /></div>
+            <div className="hidden items-center gap-3 md:flex"><NotificationBell /><ThemeToggle /></div>
             <div className="grid size-10 place-items-center rounded-full bg-kardus text-sm font-bold text-white">{user.name.slice(0, 2).toUpperCase()}</div>
             <div className="text-sm leading-tight"><div className="font-semibold">{user.name}</div><div className="text-xs text-ink/55">{ROLE_LABEL[user.role]}</div></div>
           </div>
