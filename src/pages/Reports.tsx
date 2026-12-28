@@ -3,7 +3,7 @@ import { Badge, Card, CardTitle, Modal } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 import { rupiah } from "../lib/format";
-import { analyticsReason, customReportRange, jakartaDate, loadReportPages, periodRange, reportCsv, reportPrint, reportResources, type ReportPage, type ReportRow } from "../lib/reporting";
+import { analyticsReason, customReportRange, jakartaDate, loadReportPages, periodRange, reportFieldLabel, reportPrint, reportResources, type ReportPage, type ReportRow } from "../lib/reporting";
 
 type Preset = { id:string; name:string; type:string; period:string; note:string };
 type Product = ReportRow & { sku?:string; name?:string; category?:string|null; supplier_id?:string|null; unit?:string; stock?:number; min_stock?:number };
@@ -41,9 +41,62 @@ function reportCell(key:string,value:unknown):string {
   if(value===null || value===undefined) return "Tidak tersedia";
   return key.includes("harga") || key==="total" || key.startsWith("nilai") ? rupiah(Number(value)) : String(value);
 }
-function saveCsv(name:string,rows:Record<string,unknown>[]) {
-  const url=URL.createObjectURL(new Blob(["\ufeff",reportCsv(rows)],{type:"text/csv;charset=utf-8;"}));
-  const a=document.createElement("a"); a.href=url; a.download=name; a.click(); URL.revokeObjectURL(url);
+async function saveExcel(name:string,title:string,context:string,rows:Record<string,unknown>[]) {
+  const XLSX=await import("xlsx-js-style");
+  const fields=Object.keys(rows[0]??{});
+  if(!fields.length) throw new Error("Tidak ada kolom untuk diekspor.");
+  const currencyFields=new Set(["harga","total","harga_beli","nilai","nilai_terancam_estimasi"]);
+  const numericFields=new Set(["stok","minimum","qty","draft","disetujui_belum_dipesan","sisa_dipesan","diterima","kedaluwarsa","dalam_7_hari","hari_8_14","hari_15_30","skor","periode_hari","rekomendasi"]);
+  const cleanCell=(key:string,value:unknown):string|number|boolean=>{
+    if(value===null || value===undefined) return "";
+    if(typeof value==="number" || typeof value==="boolean") return value;
+    if(typeof value==="string" && (currencyFields.has(key)||numericFields.has(key)) && /^-?\d+(?:\.\d+)?$/.test(value.trim())) return Number(value);
+    return typeof value==="string" ? value : String(value);
+  };
+  const created=new Intl.DateTimeFormat("id-ID",{timeZone:"Asia/Jakarta",dateStyle:"long",timeStyle:"short"}).format(new Date());
+  const values: (string|number|boolean)[][]=[
+    [title],
+    [`Filter/periode: ${context}`],
+    [`Dibuat ${created} · ${rows.length.toLocaleString("id-ID")} baris`],
+    ["No.",...fields.map(reportFieldLabel)],
+    ...rows.map((row,index)=>[index+1,...fields.map(key=>cleanCell(key,row[key]))]),
+  ];
+  const sheet=XLSX.utils.aoa_to_sheet(values);
+  const lastColumn=XLSX.utils.encode_col(fields.length);
+  const lastRow=rows.length+4;
+  sheet["!merges"]=[
+    {s:{r:0,c:0},e:{r:0,c:fields.length}},
+    {s:{r:1,c:0},e:{r:1,c:fields.length}},
+    {s:{r:2,c:0},e:{r:2,c:fields.length}},
+  ];
+  sheet["!rows"]=[{hpt:32},{hpt:26},{hpt:22},{hpt:30},...rows.map(()=>({hpt:22}))];
+  sheet["!cols"]=[{wch:7},...fields.map(key=>{
+    const sample=Math.max(reportFieldLabel(key).length,...rows.slice(0,120).map(row=>String(row[key]??"").length));
+    return {wch:Math.max(13,Math.min(36,sample+2))};
+  })];
+  sheet["!autofilter"]={ref:`A4:${lastColumn}${lastRow}`};
+  const titleStyle={font:{name:"Aptos Display",sz:17,bold:true,color:{rgb:"FFFFFF"}},fill:{patternType:"solid" as const,fgColor:{rgb:"28654F"}},alignment:{vertical:"center" as const}};
+  const metaStyle={font:{name:"Aptos",sz:10,color:{rgb:"4E6257"}},fill:{patternType:"solid" as const,fgColor:{rgb:"F1F6F2"}},alignment:{vertical:"center" as const,wrapText:true}};
+  for(let column=0;column<=fields.length;column++) {
+    const header=sheet[XLSX.utils.encode_cell({r:3,c:column})];
+    if(header) header.s={font:{name:"Aptos",sz:10,bold:true,color:{rgb:"FFFFFF"}},fill:{patternType:"solid",fgColor:{rgb:"28654F"}},alignment:{vertical:"center",horizontal:column===0?"center":"left",wrapText:true},border:{bottom:{style:"medium",color:{rgb:"1F4E3D"}}}};
+  }
+  sheet["A1"].s=titleStyle; sheet["A2"].s=metaStyle; sheet["A3"].s=metaStyle;
+  for(let rowIndex=4;rowIndex<values.length;rowIndex++) {
+    for(let column=0;column<=fields.length;column++) {
+      const cell=sheet[XLSX.utils.encode_cell({r:rowIndex,c:column})];
+      if(!cell) continue;
+      const key=column===0?"row_number":fields[column-1];
+      const currency=currencyFields.has(key);
+      cell.s={font:{name:"Aptos",sz:10,color:{rgb:"26362D"}},fill:{patternType:"solid",fgColor:{rgb:rowIndex%2===0?"F3F7F4":"FFFFFF"}},alignment:{vertical:"center",horizontal:currency||typeof cell.v==="number"?"right":"left",wrapText:true},border:{bottom:{style:"thin",color:{rgb:"DCE6DF"}}}};
+      if(typeof cell.v==="number") cell.z=currency?'"Rp" #,##0.00;[Red]-"Rp" #,##0.00':"#,##0.##";
+    }
+  }
+  const workbook=XLSX.utils.book_new();
+  workbook.Props={Title:title,Subject:context,Author:"StockPilot",CreatedDate:new Date()};
+  const sheetName=title.replace(/[\\/?*\[\]:]/g," ").trim().slice(0,31)||"Laporan";
+  XLSX.utils.book_append_sheet(workbook,sheet,sheetName);
+  XLSX.writeFile(workbook,name,{bookType:"xlsx",compression:true});
 }
 async function loadAnalytics(signal:AbortSignal, params:URLSearchParams):Promise<AnalyticsItem[]> {
   const items:AnalyticsItem[]=[]; const ids=new Set<string>(); let total:number|undefined;
@@ -84,7 +137,7 @@ export default function Reports() {
   const [stockStatus,setStockStatus]=useState(""); const [sort,setSort]=useState("name"); const [page,setPage]=useState(0);
   const [attempt,setAttempt]=useState(0); const [loading,setLoading]=useState(true); const [loadedFor,setLoadedFor]=useState("");
   const [error,setError]=useState(""); const [extraLoading,setExtraLoading]=useState(false); const [extraError,setExtraError]=useState("");
-  const [extraFor,setExtraFor]=useState(""); const [printError,setPrintError]=useState("");
+  const [extraFor,setExtraFor]=useState(""); const [printError,setPrintError]=useState(""); const [exporting,setExporting]=useState(false);
   const [presets,setPresets]=useState<Preset[]>(loadPresets); const [form,setForm]=useState<Preset|null>(null);
   useEffect(()=>{savePresets(presets);},[presets]);
   useEffect(()=>{ if(!showCost && MANAGER_TYPES.has(type)) setType(TYPES[0]); setForm(null); },[accessKey,showCost,type]);
@@ -221,12 +274,22 @@ export default function Reports() {
   const filterLabel=[search.trim(),category,suppliers.find(s=>s.id===supplier)?.name,stockStatus].filter(Boolean).join(" / ") || "Semua";
   const exportContext=sortedRows.length+" baris | "+periodLabel+" | Filter: "+filterLabel;
   function submitPreset(e:FormEvent) {e.preventDefault();if(!form)return;setPresets(prev=>{const i=prev.findIndex(p=>p.id===form.id);if(i>=0){const next=[...prev];next[i]=form;return next;}return [form,...prev];});setForm(null);}
+  async function exportExcel() {
+    if(!ready || !sortedRows.length || exporting) return;
+    setExporting(true); setPrintError("");
+    try {
+      const slug=type.normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+      await saveExcel(`stockpilot-laporan-${slug}-${jakartaDate(new Date())}.xlsx`,type,exportContext,sortedRows);
+    } catch (error) {
+      setPrintError(error instanceof Error?`File Excel gagal dibuat: ${error.message}`:"File Excel gagal dibuat.");
+    } finally { setExporting(false); }
+  }
   return <div className="space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-extrabold">Laporan</h1><p className="text-sm text-ink/60">Filter dan ekspor data yang terbaca dalam batas aman.</p></div>
-      <div className="flex gap-2"><button disabled={!ready || !sortedRows.length} onClick={()=>{if(ready && sortedRows.length) saveCsv("laporan-"+type.toLowerCase().replace(/\s+/g,"-")+"-"+periodLabel.replace(/ /g,"-")+".csv",sortedRows);}} className="rounded-full border border-line bg-surface px-4 py-2 text-sm font-semibold disabled:opacity-40">Ekspor semua hasil filter CSV</button>
+      <div className="flex flex-wrap gap-2"><button type="button" disabled={!ready || !sortedRows.length || exporting} onClick={()=>void exportExcel()} className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-sm font-semibold transition hover:border-teal hover:text-teal disabled:opacity-40"><svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM15 3v5h5M8 12h8M8 16h8"/><path d="M8 9h.01"/></svg>{exporting?"Menyiapkan Excel…":"Unduh Excel"}</button>
       <button type="button" disabled={!ready || !sortedRows.length || sortedRows.length>250}
         onClick={()=>{if(ready && sortedRows.length && sortedRows.length<=250) setPrintError(reportPrint(type,exportContext,sortedRows,reportCell)?"":"Jendela cetak diblokir. Izinkan pop-up untuk menyimpan PDF.");}}
-        className="rounded-full border border-line bg-surface px-4 py-2 text-sm font-semibold disabled:opacity-40">Cetak / Simpan PDF</button>
+        className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-sm font-semibold transition hover:border-teal hover:text-teal disabled:opacity-40"><svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 8V3h10v5M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7zM17 11h.01"/></svg>Cetak / PDF</button>
       <button onClick={()=>setForm({id:crypto.randomUUID(),name:"",type,period:period==="custom"?"30":period,note:""})} className="rounded-full bg-teal px-4 py-2 text-sm font-semibold text-white">+ Tambah laporan</button></div></div>
     <Card className="toolbar flex flex-wrap items-end gap-3">
       <label className="text-sm font-semibold">Jenis laporan<select value={type} onChange={e=>setType(e.target.value)} className="mt-1 block rounded-xl border border-line bg-surface px-3 py-2">{types.map(t=><option key={t}>{t}</option>)}</select></label>

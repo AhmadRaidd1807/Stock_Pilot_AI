@@ -238,7 +238,7 @@ def provider_payload(instruction: str, model: str) -> dict:
     return {
         "model": model,
         "messages": [
-            {"role": "system", "content": "Select read-only StockPilot tools. Call select_analyses once. Never supply action instructions."},
+            {"role": "system", "content": "Anda adalah perencana analisis StockPilot. Pahami instruksi bahasa Indonesia dan pilih hanya alat baca yang relevan. Panggil select_analyses tepat satu kali. Jangan mengarang data atau memberi instruksi tindakan tulis."},
             {"role": "user", "content": instruction},
         ],
         "tools": [{"type": "function", "function": {
@@ -285,6 +285,12 @@ def parse_provider_plan(payload: object) -> tuple[list[Tool], str]:
 async def provider_tools(client: httpx.AsyncClient, instruction: str) -> list[Tool]:
     """Only a tool plan is accepted. Evidence, prices, credentials and results stay server-side."""
     root = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    # Accept the Gemini API origin as well as its full documented OpenAI-compatible base URL.
+    # Google's compatibility endpoint is /v1beta/openai/chat/completions.
+    if root == "https://generativelanguage.googleapis.com":
+        root += "/v1beta/openai"
+    elif root == "https://generativelanguage.googleapis.com/v1beta":
+        root += "/openai"
     payload = provider_payload(instruction, os.environ["LLM_MODEL"])
     for attempt in range(2):
         try:
@@ -326,6 +332,39 @@ def make_plan(intent: str, provider: list[Tool]) -> list[Step]:
         "movements": "Periksa pergerakan stok pada produk yang teramati.",
     }
     return [Step(id=i, tool=tool, objective=labels[tool], depends_on=[1] if tool=="movements" else []) for i, tool in enumerate(tools[:MAX_STEPS], 1)]
+
+
+def summarize_result(result: Result) -> str:
+    """Answer in plain Indonesian using only the evidence collected by the tools."""
+    parts: list[str] = []
+    if result.findings:
+        attention = [row for row in result.findings if row.status != "aman"]
+        parts.append(f"Saya memeriksa {len(result.findings)} produk. {len(attention)} produk perlu diperhatikan.")
+        if attention:
+            examples = [f"{row.name}: stok {row.stock} {row.unit}, batas minimum {row.minimum}" for row in attention[:5]]
+            suffix = f" dan {len(attention) - 5} produk lainnya" if len(attention) > 5 else ""
+            parts.append("Prioritas stok: " + "; ".join(examples) + suffix + ".")
+        expired = [row for row in result.findings if row.expired_units or row.near_expiry_units]
+        if expired:
+            examples = [f"{row.name} (kedaluwarsa {row.expired_units}, mendekati {row.near_expiry_units})" for row in expired[:5]]
+            suffix = f"; dan {len(expired) - 5} produk lainnya" if len(expired) > 5 else ""
+            parts.append("Periksa batch: " + "; ".join(examples) + suffix + ".")
+        elif result.intent in ("inventory", "expiry", "planning"):
+            parts.append("Tidak ada batch kedaluwarsa atau mendekati kedaluwarsa pada produk yang diperiksa.")
+    if result.revenue:
+        parts.append(f"Penjualan tercatat selama {result.context.days} hari: Rp{result.revenue.total} dari {result.revenue.recorded_transactions} transaksi.")
+    if result.movement_total is not None:
+        parts.append(f"Pergerakan stok: {result.movement_total} catatan dalam {result.context.days} hari; {len(result.movements)} ditampilkan.")
+    if result.procurement:
+        parts.append(f"Pengadaan: {result.procurement.orders} PO pada periode {result.procurement.created_from} sampai {result.procurement.created_through}. Nilai sisa yang disetujui Rp{result.procurement.outstanding_approved_value}.")
+    if result.suggestions:
+        parts.append(f"Preview pengadaan memuat {len(result.suggestions)} item dengan estimasi Rp{result.estimate or '0,00'}. Preview belum menyimpan draft.")
+    if result.held:
+        suffix = "; dan catatan lain" if len(result.held) > 4 else ""
+        parts.append("Perlu tindak lanjut: " + "; ".join(row.reason for row in result.held[:4]) + suffix + ".")
+    if result.warnings:
+        parts.extend(result.warnings[:3])
+    return "\n".join(parts) if parts else "Saya belum mendapat data yang cukup untuk menyimpulkan hasil. Coba sebutkan produk atau periode yang ingin diperiksa."
 
 
 def candidate(row: dict, requested: int | None = None) -> tuple[Candidate | None, str | None]:
@@ -534,5 +573,5 @@ async def execute(request, caller, headers, body: Instruction, previous: Context
         result.warnings.append("Cakupan penjualan belum terverifikasi. Selisih stok minimum adalah indikasi operasional.")
     if incomplete and intent!="planning":
         result.held.append(Held(reason="Pemasok belum dapat dipastikan. Gunakan format pemasok: Nama Pemasok."))
-    result.summary = f"{len(result.findings)} produk diperiksa, {len(result.suggestions)} item dalam preview, {len(result.held)} catatan ditahan."
+    result.summary = summarize_result(result)
     return result

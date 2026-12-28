@@ -3,7 +3,7 @@ import { Bar, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, T
 import { analyticsReason, buildForecastSeries } from "../lib/reporting";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
-import { Badge, Card, Modal } from "./ui";
+import { Badge, Card, Modal, ReloadButton } from "./ui";
 
 type Item = {
   product_id:string; sku:string; name:string; unit:string;
@@ -55,7 +55,7 @@ export default function AnalyticsPanel({days=30,revision=0,productId,onCloseProd
     <div className="flex flex-wrap items-center justify-between gap-2"><div>
       <h2 className="text-lg font-bold">Analitik produk</h2>
       <p className="text-sm text-ink/60">Penjualan tercatat selama {days} hari selesai; data dapat belum lengkap.</p>
-    </div><button type="button" className="text-sm font-semibold text-teal" onClick={()=>setRetry(n=>n+1)}>Muat ulang</button></div>
+    </div><ReloadButton onClick={()=>setRetry(n=>n+1)} label="Muat ulang analitik" /></div>
     {(!accessKey || loading || (loadedFor!==pageKey && !error)) ? <p className="py-5 text-sm text-ink/60" role="status">Memuat analitik…</p> : error ?
       <p className="py-4 text-sm text-alert" role="alert">{error}</p> : !page?.items.length ?
       <p className="py-5 text-sm text-ink/60">Tidak ada produk pada halaman ini.</p> : <>

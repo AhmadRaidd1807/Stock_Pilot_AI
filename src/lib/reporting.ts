@@ -38,6 +38,32 @@ export function reportCsv(rows: Record<string, unknown>[]): string {
   return [fields.map(encode).join(","), ...rows.map(row => fields.map(field => encode(row[field])).join(","))].join("\r\n");
 }
 
+const REPORT_LABELS: Record<string, string> = {
+  nama: "Nama", sku: "SKU", kategori: "Kategori", satuan: "Satuan", stok: "Stok",
+  minimum: "Stok Minimum", status: "Status", tanggal: "Tanggal", produk: "Produk",
+  qty: "Jumlah", harga: "Harga Jual", total: "Total Penjualan", kontak: "Kontak",
+  lead_time_konfigurasi_hari: "Lead Time Konfigurasi (hari)", moq: "MOQ",
+  rata_rata_penerimaan_pertama_hari: "Rata-rata Penerimaan Pertama (hari)",
+  median_penerimaan_pertama_hari: "Median Penerimaan Pertama (hari)",
+  sampel_penerimaan_pertama: "Sampel Penerimaan Pertama",
+  rata_rata_penerimaan_lengkap_hari: "Rata-rata Penerimaan Lengkap (hari)",
+  median_penerimaan_lengkap_hari: "Median Penerimaan Lengkap (hari)",
+  sampel_penerimaan_lengkap: "Sampel Penerimaan Lengkap",
+  po_diterima_sebagian: "PO Diterima Sebagian", waktu_penerimaan_tidak_valid: "Waktu Penerimaan Tidak Valid",
+  draft: "Dalam Draft", disetujui_belum_dipesan: "Disetujui, Belum Dipesan",
+  sisa_dipesan: "Sisa Pesanan", diterima: "Sudah Diterima", kedaluwarsa: "Kedaluwarsa",
+  dalam_7_hari: "Dalam 7 Hari", hari_8_14: "8–14 Hari", hari_15_30: "15–30 Hari",
+  nilai_terancam_estimasi: "Estimasi Nilai Berisiko", risiko_prediktif: "Risiko Prediktif",
+  skor: "Skor", cakupan: "Cakupan Data", periode_hari: "Periode (hari)",
+  perkiraan_harian: "Perkiraan per Hari", perkiraan_total: "Perkiraan Total", alasan: "Catatan",
+  rekomendasi: "Rekomendasi", harga_beli: "Harga Beli", nilai: "Nilai Persediaan",
+  jenis: "Jenis Transaksi", unit_price: "Harga per Unit",
+};
+
+export function reportFieldLabel(key: string): string {
+  return REPORT_LABELS[key] ?? key.replace(/_/g, " ").replace(/\b\p{L}/gu, letter => letter.toLocaleUpperCase("id-ID"));
+}
+
 export async function loadReportPages(
   get: (offset: number, limit: number) => Promise<ReportPage>, signal: AbortSignal, cap = 2000,
 ): Promise<ReportRow[]> {
@@ -111,23 +137,47 @@ export function reportPrint(
   doc.title=title;
   doc.documentElement.lang="id";
   const style=doc.createElement("style");
-  style.textContent="body{font:11pt system-ui,sans-serif;margin:24px}table{border-collapse:collapse;width:100%;font-size:9pt}th,td{border:1px solid #bbb;padding:5px;text-align:left;overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}@page{size:landscape;margin:12mm}";
+  style.textContent=`
+    :root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#fff;color:#17231e;font:10pt/1.45 Arial,Helvetica,sans-serif}
+    .sheet{padding:2mm 1mm}.topline{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #28654f;padding:0 0 10px;margin-bottom:16px}
+    .brand{font-size:14pt;font-weight:800;letter-spacing:-.4px;color:#28654f}.tag{font-size:8pt;color:#596a62;text-transform:uppercase;letter-spacing:1.2px}
+    h1{font-size:20pt;line-height:1.15;margin:0 0 5px;color:#17231e}.meta{font-size:8.5pt;color:#526158;margin:0 0 5px}.summary{display:flex;gap:8px;margin:13px 0 16px}
+    .pill{border:1px solid #d5e1da;background:#f3f7f4;border-radius:6px;padding:6px 9px;font-size:8pt;color:#30473c}
+    table{border-collapse:separate;border-spacing:0;width:100%;table-layout:auto;font-size:8.2pt}
+    thead{display:table-header-group}th{background:#28654f;color:#fff;text-align:left;font-weight:700;padding:8px 7px;border-right:1px solid #4b806c;vertical-align:bottom}
+    th:first-child{border-top-left-radius:5px}th:last-child{border-top-right-radius:5px;border-right:0}
+    td{padding:6px 7px;border-bottom:1px solid #dce6df;vertical-align:top;overflow-wrap:anywhere}
+    tbody tr:nth-child(even) td{background:#f4f8f5}tr{break-inside:avoid;page-break-inside:avoid}
+    .footer{margin-top:12px;padding-top:7px;border-top:1px solid #dce6df;color:#64736b;font-size:7.5pt}
+    @page{size:A4 landscape;margin:13mm}
+    @media screen{body{background:#eef2ef}.sheet{max-width:1200px;margin:24px auto;padding:28px;background:#fff;box-shadow:0 6px 25px #13271b18}}
+  `;
   doc.head.append(style);
+  const sheet=doc.createElement("main"); sheet.className="sheet";
+  const topline=doc.createElement("div"); topline.className="topline";
+  const brand=doc.createElement("div"); brand.className="brand"; brand.textContent="StockPilot";
+  const tag=doc.createElement("div"); tag.className="tag"; tag.textContent="Laporan Operasional";
+  topline.append(brand,tag);
   const heading=doc.createElement("h1"); heading.textContent=title;
-  const description=doc.createElement("p"); description.textContent=context;
-  doc.body.append(heading,description);
+  const description=doc.createElement("p"); description.className="meta"; description.textContent=context;
+  const summary=doc.createElement("div"); summary.className="summary";
+  for(const value of [`${rows.length.toLocaleString("id-ID")} baris data`,`Dibuat ${new Intl.DateTimeFormat("id-ID",{timeZone:"Asia/Jakarta",dateStyle:"long",timeStyle:"short"}).format(new Date())}`]) {
+    const pill=doc.createElement("span"); pill.className="pill"; pill.textContent=value; summary.append(pill);
+  }
+  sheet.append(topline,heading,description,summary);
   const table=doc.createElement("table");
   const head=table.createTHead().insertRow();
   const fields=Object.keys(rows[0] ?? {});
   for (const key of fields) {
-    const cell=doc.createElement("th"); cell.scope="col"; cell.textContent=key.replace(/_/g," "); head.append(cell);
+    const cell=doc.createElement("th"); cell.scope="col"; cell.textContent=reportFieldLabel(key); head.append(cell);
   }
   const body=table.createTBody();
   for (const row of rows) {
     const tr=body.insertRow();
     for (const key of fields) tr.insertCell().textContent=format(key,row[key]);
   }
-  doc.body.append(table);
+  const footer=doc.createElement("p"); footer.className="footer"; footer.textContent="StockPilot · Dokumen laporan dibuat dari filter yang sedang dipilih.";
+  sheet.append(table,footer); doc.body.replaceChildren(sheet);
   popup.focus();
   popup.print();
   return true;

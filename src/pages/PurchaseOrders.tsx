@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Card, Modal, Skeleton, confirmDialog } from "../components/ui";
+import { Card, Modal, ReloadButton, Skeleton, confirmDialog } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 import { allPages, Batch, button, cents, decimal, fulfillmentLabel, input, Item, money, Order, Product, Supplier } from "../lib/procurement";
@@ -144,7 +144,7 @@ export default function PurchaseOrders() {
       <select aria-label="Filter status" className={input} value={filters.status} onChange={e=>filter("status",e.target.value)}><option value="">Semua status</option>{["draft","approved","rejected"].map(s=><option key={s}>{s}</option>)}</select>
       <label>Dari <input type="date" className={input} value={filters.start} onChange={e=>filter("start",e.target.value)}/></label><label>Sampai <input type="date" className={input} value={filters.end} onChange={e=>filter("end",e.target.value)}/></label></Card>
     {suppliers.error && <p role="alert">{suppliers.error}</p>}
-    {error ? <Card><p role="alert">{error}</p><button className={button} onClick={refresh}>Muat ulang</button></Card> : loading ? <Skeleton variant="list"/> : <>
+    {error ? <Card><div className="flex items-center justify-between gap-3"><p role="alert">{error}</p><ReloadButton onClick={refresh} label="Muat ulang pengadaan" /></div></Card> : loading ? <Skeleton variant="list"/> : <>
       <Card>{orders.length ? orders.map(o=><button key={o.id} onClick={()=>setSelected(o.id)} className="flex w-full flex-wrap justify-between gap-2 border-b border-line py-3 text-left"><b>{o.code}</b><span>{o.suppliers?.name} · {o.created_by_ai?"AI":"Manual"}</span><span>{o.status} · {money(o.total)}</span></button>) : <p>Belum ada PO untuk filter ini.</p>}</Card>
       <div className="flex gap-2"><button className={button} disabled={!offset} onClick={()=>setOffset(offset-20)}>Sebelumnya</button><button className={button} disabled={orders.length<20} onClick={()=>setOffset(offset+20)}>Berikutnya</button></div>
     </>}

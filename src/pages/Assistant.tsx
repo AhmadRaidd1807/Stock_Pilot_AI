@@ -1,6 +1,6 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Badge, ButtonSpinner, Card, CardTitle } from "../components/ui";
+import { Badge, ButtonSpinner, ReloadButton } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 const formatMoney = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -37,6 +37,7 @@ interface Result {
 interface Draft { id: string; code: string; supplier_id: string; status: string }
 interface Run {
   id: string; instruction: string; mode: "llm" | "simulasi"; created_at: string;
+  title?: string | null;
   answer: string | null; status: "running" | "waiting_approval" | "completed" | "failed";
   plan: string[]; steps: { tool: string; summary: string; ok: boolean }[]; result: Result | null; drafts: Draft[];
 }
@@ -53,11 +54,16 @@ const BASIS = {
   user_quantity: "Kuantitas dari pengguna",
   eligible_forecast: "Prediksi memenuhi syarat",
 };
-const HINTS = [
-  "Analisis kondisi persediaan", "Periksa stok rendah", "Periksa stok habis",
-  "Periksa barang kedaluwarsa", "Ringkas penjualan tercatat", "Periksa pergerakan stok", "Analisis lead time pemasok dan PO outstanding",
-  "Buat rencana pengadaan maksimal Rp500.000", "Periksa kualitas data forecasting",
+const SUGGESTIONS = [
+  { label: "Cek stok menipis", prompt: "Periksa stok rendah dan sebutkan produk yang perlu diperhatikan." },
+  { label: "Ringkas penjualan", prompt: "Ringkas penjualan tercatat 30 hari terakhir." },
+  { label: "Cek batch kedaluwarsa", prompt: "Periksa batch yang kedaluwarsa atau mendekati kedaluwarsa." },
+  { label: "Siapkan rencana pengadaan", prompt: "Buat rencana pengadaan maksimal Rp500.000 untuk produk yang stoknya rendah." },
 ];
+const titleOf = (text: string) => text.length > 42 ? text.slice(0, 42).trimEnd() + "…" : text;
+const timestamp = (value: string) => new Date(value).toLocaleString("id-ID", {
+  timeZone: "Asia/Jakarta", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+});
 
 export default function Assistant() {
   const { user } = useAuth();
@@ -78,9 +84,15 @@ function AgentWorkspace() {
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [review, setReview] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const [search, setSearch] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [menuRun, setMenuRun] = useState("");
+  const [editingRun, setEditingRun] = useState("");
+  const [editTitle, setEditTitle] = useState("");
   const active = useRef<AbortController | null>(null);
   const historyVersion = useRef(0);
-  const run = runs.find(item => item.id === selected) ?? runs[0];
+  const run = selected ? runs.find(item => item.id === selected) : undefined;
+  const visibleRuns = runs.filter(item => (item.title || item.instruction).toLowerCase().includes(search.trim().toLowerCase()));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -151,6 +163,48 @@ function AgentWorkspace() {
     if (text.trim().length >= 3) void send(text.trim());
   }
 
+  function submitOnEnter(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      if (text.trim().length >= 3 && !busy) void send(text.trim());
+    }
+  }
+
+  function newChat() {
+    if (busy) return;
+    setSelected(""); setText(""); setError(""); setReview(null); setQuantities({}); setFollowUp(false);
+    setSidebarOpen(false);
+  }
+
+  async function renameConversation(item: Run) {
+    const title = editTitle.trim();
+    if (!title || title.length > 80) return;
+    await perform("Menyimpan nama percakapan", async signal => {
+      const updated = await accountRequest<Run>(`/agent/runs/${item.id}/title`, {
+        method: "PATCH", body: JSON.stringify({ title }), signal,
+      });
+      if (!signal.aborted) {
+        setRuns(items => items.map(row => row.id === item.id ? { ...row, title: updated.title ?? title } : row));
+        if (selected === item.id && run) setSelected(item.id);
+        setEditingRun(""); setMenuRun("");
+      }
+    });
+  }
+
+  async function deleteConversation(item: Run) {
+    if (!window.confirm(`Hapus riwayat “${item.title || titleOf(item.instruction)}”?`)) return;
+    await perform("Menghapus riwayat percakapan", async signal => {
+      await accountRequest<void>(`/agent/runs/${item.id}`, { method: "DELETE", signal });
+      if (!signal.aborted) {
+        setRuns(items => items.filter(row => row.id !== item.id));
+        if (selected === item.id) {
+          setSelected(""); setText(""); setError(""); setReview(null); setQuantities({}); setFollowUp(false);
+        }
+        setMenuRun(""); setEditingRun("");
+      }
+    });
+  }
+
   function submitQuantities(event: FormEvent) {
     event.preventDefault();
     const items = Object.entries(quantities).filter(([, value]) => value.trim())
@@ -185,93 +239,147 @@ function AgentWorkspace() {
   });
   const canFollow = !!run && ["completed","waiting_approval"].includes(run.status) && !!result;
 
-  return <div className="space-y-5">
-    <header><h1 className="text-2xl font-extrabold">Asisten AI</h1><p className="text-ink/60">Analisis stok dan siapkan usulan pengadaan untuk ditinjau.</p></header>
-    <Card>
-      <form onSubmit={submit} className="space-y-3">
-        <label htmlFor="task" className="block text-sm font-bold">Instruksi</label>
-        <textarea id="task" rows={3} maxLength={1000} value={text} onChange={e => setText(e.target.value)}
-          placeholder="Contoh: analisis produk: beras, 30 hari" className="w-full rounded-lg border border-line bg-paper p-3" />
-        <div className="flex flex-wrap gap-2">{HINTS.map(hint =>
-          <button type="button" key={hint} disabled={!!busy} onClick={() => setText(hint)}
-            className="rounded-lg border border-line px-3 py-2 text-left text-sm hover:border-teal">{hint}</button>)}</div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {canFollow && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={followUp} onChange={e => setFollowUp(e.target.checked)} /> Gunakan konteks hasil yang dipilih</label>}
-          <button disabled={!!busy || text.trim().length < 3} className="rounded-lg bg-teal px-5 py-2.5 font-semibold text-white disabled:opacity-40">{busy ? <ButtonSpinner /> : "Jalankan analisis"}</button>
-        </div>
-      </form>
-      {busy && <p role="status" className="mt-3 text-sm">{busy}</p>}
-      {error && <p role="alert" className="mt-3 text-sm text-alert">{error}</p>}
-    </Card>
-
-    <div className="grid items-start gap-4 lg:grid-cols-3">
-      {run && <Card className="min-w-0 space-y-4 lg:col-span-2">
-        <CardTitle title="Hasil" hint={run.instruction} right={<Badge tone={STATUS[run.status].tone}>{STATUS[run.status].label}</Badge>} />
-        <p>{run.answer || "Hasil belum tersedia."}</p>
-        {run.mode === "simulasi" && <p className="text-sm text-ink/60">Rencana lokal dengan data operasional.</p>}
-        {result ? <>
-          <details><summary className="cursor-pointer font-semibold">Rencana dan hasil langkah</summary>
-            <ol className="list-decimal space-y-2 pl-5 text-sm">{result.plan.map(step => <li key={step.id}>
-              {step.objective} <span className={step.status === "failed" ? "text-alert" : "text-ink/60"}>{step.summary}</span>
-            </li>)}</ol></details>
-          {result.warnings.map(warning => <p key={warning} className="text-sm text-ink/65">{warning}</p>)}
-          {result.inventory_valuation !== null && <p className="text-sm">Nilai stok pada {result.findings.length} produk yang diperiksa: {rupiah(Number(result.inventory_valuation))}.</p>}
-          {result.revenue && <p className="text-sm">Pendapatan tercatat {result.revenue.start} s.d. {result.revenue.end}: {rupiah(Number(result.revenue.total))} dari {result.revenue.recorded_transactions} transaksi.</p>}
-          {result.procurement && <p className="text-sm">{result.procurement.orders} PO dibuat {result.procurement.created_from} s.d. {result.procurement.created_through}.
-            PO diterima sebagian {result.procurement.statuses.approved_partially_received ?? 0}, lengkap {result.procurement.statuses.approved_received ?? 0}.
-            Nilai sisa pengadaan disetujui {rupiah(Number(result.procurement.outstanding_approved_value))}.</p>}
-          {!!result.suppliers.length && <ul className="space-y-1 text-sm">{result.suppliers.map((supplier, i) => <li key={supplier.supplier_id}>
-            Pemasok {i + 1} ({suppliers.get(supplier.supplier_id) ?? supplier.supplier_id.slice(0, 8)}): penerimaan pertama rata-rata {supplier.observed_lead_time.first.average_days ?? "belum tersedia"} hari ({supplier.observed_lead_time.first.count} sampel). Penerimaan lengkap {supplier.observed_lead_time.complete.average_days ?? "belum tersedia"} hari ({supplier.observed_lead_time.complete.count} sampel).
-          </li>)}</ul>}
-          {result.movement_total !== null && <details><summary>{result.movements.length} dari {result.movement_total} pergerakan dalam cakupan</summary>
-            <ul className="pl-4 text-sm">{result.movements.map((item, index) => <li key={index}>
-              {names.get(item.product_id) ?? "Produk"} · {({in:"Masuk",out:"Keluar",adjustment:"Penyesuaian"})[item.type]} {item.qty} · {new Date(item.created_at).toLocaleDateString("id-ID",{timeZone:"Asia/Jakarta"})}
-            </li>)}</ul></details>}
-          {!!result.findings.length && <form onSubmit={submitQuantities} className="space-y-2">
-            <h3 className="font-semibold">Kondisi produk</h3>
-            <ul className="divide-y divide-line text-sm">{result.findings.map(item => <li key={item.product_id} className="flex flex-wrap items-start justify-between gap-2 py-2">
-              <div><strong>{item.name}</strong> · {item.sku}<p>Stok {item.stock} {item.unit}, minimum {item.minimum}. Kedaluwarsa {item.expired_units}, dekat kedaluwarsa {item.near_expiry_units}.</p>
-                <p>Penjualan tercatat {item.recorded_units} · {item.observed_start ?? "Awal pengamatan belum tersedia"} s.d. {item.period_end}.</p>
-                <p>Prediksi {item.forecast_daily == null ? "belum tersedia" : item.forecast_daily + " per hari"}. Sisa PO {item.ordered_remaining}, belum dipesan {item.approved_unordered}, dalam draft {item.draft_quantity}.</p>
-                <p>Lead time konfigurasi {item.configured_lead_days ?? "belum tersedia"} hari.{item.batch_mismatch ? " Jumlah batch perlu diperiksa." : ""}</p>
-              </div>
-              <label className="text-xs">Jumlah untuk preview<input className="block w-24 rounded border border-line bg-paper px-2 py-1" type="number" min={1} max={100000} step={1} aria-label={"Jumlah " + item.name} value={quantities[item.product_id] ?? ""} onChange={e => setQuantities(old => ({ ...old, [item.product_id]: e.target.value }))} /></label>
-            </li>)}</ul>
-            <button disabled={!!busy || !Object.values(quantities).some(Boolean)} className="rounded border border-line px-3 py-2 text-sm disabled:opacity-50">Buat preview dari kuantitas pilihan</button>
-          </form>}
-          {!!result.held.length && <div><h3 className="font-semibold">Perlu ditinjau</h3><ul className="list-disc pl-5 text-sm">
-            {result.held.map((item, i) => <li key={i}>{item.product_id && names.get(item.product_id) ? names.get(item.product_id) + ": " : ""}{item.reason}</li>)}
-          </ul></div>}
-          {!!groups.size && <div className="space-y-3">
-            <h3 className="font-semibold">Preview draft</h3>
-            <p className="text-sm">Estimasi {rupiah(Number(result.estimate))}{result.budget !== null ? " · batas " + rupiah(Number(result.budget)) : ""}</p>
-            {!draftEnabled && <p className="text-sm text-ink/60">Penyimpanan draft dari agen menunggu verifikasi database. Preview tetap bisa ditinjau.</p>}
-            {[...groups].map(([supplier, items]) => {
-              const draft = run.drafts.find(row => row.supplier_id === supplier);
-              return <section key={supplier} className="space-y-2 rounded-lg border border-line p-3">
-                <h4 className="font-semibold">{suppliers.get(supplier) ?? "Pemasok"} · {supplier.slice(0, 8)}</h4>
-                <ul className="text-sm">{items.map(item => <li key={item.product_id}>{item.name}: {item.quantity} × {rupiah(Number(item.unit_cost))} · {BASIS[item.basis]}</li>)}</ul>
-                {draft ? <Link className="font-semibold text-teal" to="/pengadaan">{draft.code} · Lihat pengadaan</Link>
-                  : draftEnabled && result.preview_available && (review === supplier
-                    ? <div className="flex flex-wrap gap-3"><button type="button" disabled={!!busy} onClick={() => void confirmDraft(supplier)} className="font-semibold text-teal">Konfirmasi simpan draft pemasok ini</button>
-                      <button type="button" onClick={() => setReview(null)} className="text-sm">Batal</button></div>
-                    : <button type="button" disabled={!!busy} className="font-semibold text-teal" onClick={() => setReview(supplier)}>Tinjau penyimpanan draft</button>)}
-              </section>;
-            })}
+  return <section className="relative -mx-4 -mt-6 flex h-[calc(100dvh-8rem)] min-h-[560px] overflow-hidden border-y border-line bg-paper/70 shadow-inner md:-mx-8 md:-mt-7">
+    <aside className={`${sidebarOpen ? "absolute inset-y-0 left-0 z-20 flex shadow-2xl" : "hidden"} w-[min(19rem,88vw)] shrink-0 flex-col border-r border-line bg-surface md:relative md:inset-auto md:z-auto md:flex md:shadow-none`}>
+      <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-4">
+        <div><p className="text-sm font-bold">Percakapan</p><p className="text-xs text-ink/50">Riwayat tugas Asisten AI</p></div>
+        <ReloadButton onClick={() => setRevision(n => n + 1)} disabled={!!busy} label="Muat ulang riwayat" />
+      </div>
+      <div className="space-y-3 border-b border-line p-3">
+        <button type="button" disabled={!!busy} onClick={newChat} className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal px-3 py-3 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-50">
+          <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          Percakapan baru
+        </button>
+        <label className="relative block">
+          <span className="sr-only">Cari percakapan</span>
+          <svg viewBox="0 0 24 24" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink/45" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></svg>
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Cari percakapan" className="w-full rounded-xl border border-line bg-paper py-2.5 pl-9 pr-3 text-sm outline-none focus:border-teal focus:ring-2 focus:ring-teal/15" />
+        </label>
+      </div>
+      <div className="flex-1 overflow-y-auto p-2">
+        <p className="px-2 pb-2 pt-1 text-[11px] font-bold uppercase tracking-[.14em] text-ink/45">Terbaru</p>
+        {!visibleRuns.length ? <p className="px-2 py-4 text-sm text-ink/50">{search ? "Percakapan tidak ditemukan." : "Percakapan Anda akan muncul di sini."}</p> : <ul className="space-y-1">{visibleRuns.map(item => <li key={item.id} className={`relative rounded-xl ${item.id === run?.id ? "bg-teal/10 ring-1 ring-teal/20" : "hover:bg-paper-soft"}`}>
+          <div className="flex items-start">
+            <button type="button" disabled={!!busy} onClick={() => { setSidebarOpen(false); setMenuRun(""); void selectRun(item.id); }} aria-current={item.id === run?.id ? "page" : undefined}
+              className="min-w-0 flex-1 rounded-xl px-3 py-3 text-left transition">
+              <span className="flex items-start gap-2"><span className={`mt-1.5 size-2 shrink-0 rounded-full ${item.status === "failed" ? "bg-alert" : item.status === "waiting_approval" ? "bg-kardus" : "bg-teal"}`} />
+                <span className="min-w-0 flex-1"><span className="block line-clamp-2 text-sm font-medium">{titleOf(item.title || item.instruction)}</span><span className="mt-1 block text-xs text-ink/50">{timestamp(item.created_at)}</span></span>
+              </span>
+            </button>
+            <button type="button" disabled={!!busy} onClick={() => { setMenuRun(id => id === item.id ? "" : item.id); setEditingRun(""); }} aria-label={`Opsi percakapan ${item.title || titleOf(item.instruction)}`} aria-expanded={menuRun === item.id}
+              className="mr-1 mt-1 grid size-9 shrink-0 place-items-center rounded-lg text-ink/55 hover:bg-paper hover:text-ink disabled:opacity-50">
+              <svg viewBox="0 0 24 24" className="size-5" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+            </button>
+          </div>
+          {menuRun === item.id && <div className="mx-2 mb-2 rounded-xl border border-line bg-surface p-2 shadow-lg">
+            {editingRun === item.id ? <form onSubmit={event => { event.preventDefault(); void renameConversation(item); }} className="space-y-2">
+              <label className="block text-xs font-semibold text-ink/65">Nama percakapan<input autoFocus maxLength={80} value={editTitle} onChange={event => setEditTitle(event.target.value)} className="mt-1 w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm font-normal outline-none focus:border-teal" /></label>
+              <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditingRun("")} className="rounded-lg px-3 py-2 text-xs text-ink/60 hover:bg-paper">Batal</button><button type="submit" disabled={!editTitle.trim() || !!busy} className="rounded-lg bg-teal px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Simpan</button></div>
+            </form> : <div className="grid gap-1">
+              <button type="button" onClick={() => { setEditTitle(item.title || titleOf(item.instruction)); setEditingRun(item.id); }} className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-paper"><svg viewBox="0 0 24 24" className="size-4 text-teal" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m14 5 5 5M4 20l4.5-.8L19 8.7a2.1 2.1 0 0 0-3-3L5.5 16.2 4 20z"/></svg>Ganti nama</button>
+              <button type="button" onClick={() => void deleteConversation(item)} className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-alert hover:bg-alert/5"><svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg>Hapus riwayat</button>
+            </div>}
           </div>}
-        </> : <>
-          {!!run.plan.length && <ol className="list-decimal pl-5 text-sm">{run.plan.map((step, index) => <li key={index}>{step}</li>)}</ol>}
-          {run.status === "waiting_approval" && <Link to="/pengadaan" className="font-semibold text-teal">Lihat pengadaan</Link>}
-        </>}
-      </Card>}
-      <Card className="min-w-0"><CardTitle title="Tugas saya" right={<button type="button" disabled={!!busy} onClick={() => setRevision(n => n + 1)} className="text-sm text-teal">Muat ulang</button>} />
-        <ul className="space-y-1">{runs.map(item => <li key={item.id}>
-          <button disabled={!!busy} onClick={() => void selectRun(item.id)} aria-pressed={item.id === run?.id} className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-paper">
-            <span className="line-clamp-2">{item.instruction}</span>
-            <span className="text-xs text-ink/60">{new Date(item.created_at).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "short", timeStyle: "short" })}</span>
+        </li>)}</ul>}
+      </div>
+      <div className="border-t border-line px-4 py-3 text-xs leading-relaxed text-ink/55">AI membaca data operasional. Draft hanya disimpan setelah ditinjau dan dikonfirmasi.</div>
+    </aside>
+
+    <div className="flex min-w-0 flex-1 flex-col">
+      <header className="flex h-[4.25rem] shrink-0 items-center justify-between gap-3 border-b border-line bg-surface/85 px-3 backdrop-blur sm:px-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <button type="button" onClick={() => setSidebarOpen(open => !open)} aria-label={sidebarOpen ? "Tutup riwayat" : "Buka riwayat"} aria-expanded={sidebarOpen} className="grid size-9 shrink-0 place-items-center rounded-lg border border-line text-ink/65 hover:bg-paper md:hidden">
+            <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16" /></svg>
           </button>
-        </li>)}</ul>
-      </Card>
+          <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-teal/10 text-teal"><svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zM19 16v5M16.5 18.5h5" /></svg></div>
+          <div className="min-w-0"><h1 className="truncate font-bold">StockPilot AI</h1><p className="truncate text-xs text-ink/55">Stok, penjualan, batch, dan pengadaan</p></div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {run && <Badge tone={STATUS[run.status].tone}>{STATUS[run.status].label}</Badge>}
+          <ReloadButton onClick={() => setRevision(n => n + 1)} disabled={!!busy} label="Muat ulang riwayat tugas" />
+        </div>
+      </header>
+
+      <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-10">
+        {!run ? <div className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center py-8 text-center">
+          <div className="mb-5 grid size-16 place-items-center rounded-[1.4rem] bg-teal text-white shadow-lg shadow-teal/20"><svg viewBox="0 0 24 24" className="size-8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zM19 16v5M16.5 18.5h5" /></svg></div>
+          <p className="mb-2 text-xs font-bold uppercase tracking-[.16em] text-teal">Asisten operasional</p>
+          <h2 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Sebaiknya kita mulai dari mana?</h2>
+          <p className="mt-3 max-w-xl text-sm leading-relaxed text-ink/60">Minta saya memeriksa kondisi toko, merangkum penjualan, mengecek batch, atau menyiapkan rencana pengadaan dari data yang tersimpan.</p>
+          <div className="mt-6 grid w-full gap-3 text-left sm:grid-cols-2">{SUGGESTIONS.map((suggestion, index) => <button type="button" key={suggestion.label} disabled={!!busy} onClick={() => { setText(suggestion.prompt); setSidebarOpen(false); }}
+            className="group rounded-2xl border border-line bg-surface p-4 text-sm shadow-sm transition hover:-translate-y-0.5 hover:border-teal/45 hover:shadow-md disabled:opacity-50">
+            <span className="mb-3 grid size-8 place-items-center rounded-lg bg-paper text-teal">
+              <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {index === 0 ? <><path d="M4 5h16v14H4zM8 9h8M8 13h5" /><path d="m16 16 2 2 4-4" /></> : index === 1 ? <><path d="M4 19V5M4 19h16" /><path d="m7 14 4-4 3 2 5-6" /></> : index === 2 ? <><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4" /><path d="M12 13v3M12 18h.01" /></> : <><path d="M4 5h16v14H4zM8 9h8M8 13h4" /><path d="m15 16 2 2 4-4" /></>}
+              </svg>
+            </span>
+            <span className="block font-semibold">{suggestion.label}</span><span className="mt-1 block text-xs leading-relaxed text-ink/55">{suggestion.prompt}</span>
+          </button>)}</div>
+          <p className="mt-5 text-xs text-ink/50">AI membantu analisis dan preview. Penyimpanan draft tetap perlu konfirmasi.</p>
+        </div> : <div className="mx-auto max-w-3xl space-y-7 py-2">
+          <div className="flex justify-end"><div className="max-w-[88%] rounded-3xl rounded-br-md bg-teal px-4 py-3 text-sm leading-relaxed text-white shadow-sm sm:max-w-[78%] sm:px-5">
+            <p className="whitespace-pre-wrap">{run.instruction}</p><p className="mt-2 text-right text-[10px] text-white/70">{timestamp(run.created_at)}</p>
+          </div></div>
+          <div className="flex items-start gap-3">
+            <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-teal/10 text-teal"><svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zM19 16v5M16.5 18.5h5" /></svg></div>
+            <article className="min-w-0 flex-1 space-y-4 rounded-3xl rounded-tl-md border border-line bg-surface p-4 shadow-sm sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-bold">StockPilot AI</p><p className="text-xs text-ink/50">{run.mode === "llm" ? "Analisis AI" : "Analisis operasional"}</p></div><Badge tone={STATUS[run.status].tone}>{STATUS[run.status].label}</Badge></div>
+              <p className="whitespace-pre-wrap text-sm leading-7">{run.answer || "Hasil belum tersedia."}</p>
+              {run.mode === "simulasi" && <p className="rounded-xl bg-paper px-3 py-2 text-xs text-ink/60">Menggunakan rencana operasional otomatis.</p>}
+              {result ? <>
+                {!!result.plan.length && <details className="rounded-xl border border-line px-3 py-2"><summary className="cursor-pointer text-sm font-semibold">Rencana dan hasil langkah</summary>
+                  <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm">{result.plan.map(step => <li key={step.id}>{step.objective} <span className={step.status === "failed" ? "text-alert" : "text-ink/60"}>{step.summary}</span></li>)}</ol></details>}
+                {!!result.warnings.length && <div className="rounded-xl border border-kardus/30 bg-kardus/10 p-3 text-sm"><p className="mb-1 font-semibold">Catatan data</p>{result.warnings.map(warning => <p key={warning} className="mt-1 text-ink/70">{warning}</p>)}</div>}
+                {result.inventory_valuation !== null && <p className="text-sm">Nilai stok pada {result.findings.length} produk yang diperiksa: <strong>{rupiah(Number(result.inventory_valuation))}</strong>.</p>}
+                {result.revenue && <p className="text-sm">Pendapatan tercatat {result.revenue.start} s.d. {result.revenue.end}: <strong>{rupiah(Number(result.revenue.total))}</strong> dari {result.revenue.recorded_transactions} transaksi.</p>}
+                {result.procurement && <div className="rounded-xl bg-paper p-3 text-sm"><p className="font-semibold">Ringkasan pengadaan</p><p className="mt-1">{result.procurement.orders} PO dibuat {result.procurement.created_from} s.d. {result.procurement.created_through}. PO diterima sebagian {result.procurement.statuses.approved_partially_received ?? 0}, lengkap {result.procurement.statuses.approved_received ?? 0}.</p><p className="mt-1">Nilai sisa pengadaan disetujui: {rupiah(Number(result.procurement.outstanding_approved_value))}.</p></div>}
+                {!!result.suppliers.length && <details className="rounded-xl border border-line px-3 py-2"><summary className="cursor-pointer text-sm font-semibold">Lead time pemasok</summary><ul className="mt-2 space-y-2 text-sm">{result.suppliers.map((supplier, i) => <li key={supplier.supplier_id}>Pemasok {i + 1} ({suppliers.get(supplier.supplier_id) ?? supplier.supplier_id.slice(0, 8)}): penerimaan pertama rata-rata {supplier.observed_lead_time.first.average_days ?? "belum tersedia"} hari ({supplier.observed_lead_time.first.count} sampel). Penerimaan lengkap {supplier.observed_lead_time.complete.average_days ?? "belum tersedia"} hari ({supplier.observed_lead_time.complete.count} sampel).</li>)}</ul></details>}
+                {result.movement_total !== null && <details className="rounded-xl border border-line px-3 py-2"><summary className="cursor-pointer text-sm font-semibold">{result.movements.length} dari {result.movement_total} pergerakan stok</summary><ul className="mt-2 space-y-1 pl-3 text-sm">{result.movements.map((item, index) => <li key={index}>{names.get(item.product_id) ?? "Produk"} · {({in:"Masuk",out:"Keluar",adjustment:"Penyesuaian"})[item.type]} {item.qty} · {new Date(item.created_at).toLocaleDateString("id-ID",{timeZone:"Asia/Jakarta"})}</li>)}</ul></details>}
+                {!!result.findings.length && <form onSubmit={submitQuantities} className="space-y-3 rounded-2xl border border-line p-3 sm:p-4">
+                  <div><h3 className="font-bold">Kondisi produk</h3><p className="text-xs text-ink/55">Ubah kuantitas jika ingin membuat preview pengadaan yang lebih sesuai.</p></div>
+                  <ul className="divide-y divide-line">{result.findings.map(item => <li key={item.product_id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm">
+                    <div className="min-w-0 flex-1"><strong>{item.name}</strong><span className="ml-2 text-xs text-ink/50">{item.sku}</span><p className="mt-1 text-ink/70">Stok {item.stock} {item.unit}, minimum {item.minimum}. Kedaluwarsa {item.expired_units}, dekat kedaluwarsa {item.near_expiry_units}.</p><p className="mt-1 text-xs text-ink/55">Penjualan tercatat {item.recorded_units} · {item.observed_start ?? "Awal pengamatan belum tersedia"} s.d. {item.period_end}. Prediksi {item.forecast_daily == null ? "belum tersedia" : item.forecast_daily + " per hari"}.</p>{item.batch_mismatch && <p className="mt-1 text-xs font-semibold text-alert">Jumlah batch perlu diperiksa.</p>}</div>
+                    <label className="shrink-0 text-xs text-ink/60">Kuantitas preview<input className="mt-1 block w-28 rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink" type="number" min={1} max={100000} step={1} aria-label={"Jumlah " + item.name} value={quantities[item.product_id] ?? ""} onChange={e => setQuantities(old => ({ ...old, [item.product_id]: e.target.value }))} /></label>
+                  </li>)}</ul>
+                  <button disabled={!!busy || !Object.values(quantities).some(Boolean)} className="rounded-xl border border-line px-4 py-2 text-sm font-semibold text-teal transition hover:bg-teal/5 disabled:opacity-50">Buat preview pilihan</button>
+                </form>}
+                {!!result.held.length && <div className="rounded-xl bg-paper p-3"><h3 className="text-sm font-bold">Perlu ditinjau</h3><ul className="mt-2 list-disc space-y-1 pl-5 text-sm">{result.held.map((item, i) => <li key={i}>{item.product_id && names.get(item.product_id) ? names.get(item.product_id) + ": " : ""}{item.reason}</li>)}</ul></div>}
+                {!!groups.size && <div className="space-y-3 rounded-2xl border border-teal/25 bg-teal/5 p-4">
+                  <div><h3 className="font-bold">Preview draft pengadaan</h3><p className="mt-1 text-sm">Estimasi <strong>{rupiah(Number(result.estimate))}</strong>{result.budget !== null ? " · batas " + rupiah(Number(result.budget)) : ""}</p></div>
+                  {!draftEnabled && <p className="text-sm text-ink/60">Penyimpanan draft dari agen belum diaktifkan. Preview tetap bisa ditinjau.</p>}
+                  {[...groups].map(([supplier, items]) => {
+                    const draft = run.drafts.find(row => row.supplier_id === supplier);
+                    return <section key={supplier} className="space-y-2 rounded-xl border border-line bg-surface p-3"><h4 className="text-sm font-bold">{suppliers.get(supplier) ?? "Pemasok"}</h4>
+                      <ul className="divide-y divide-line text-sm">{items.map(item => <li key={item.product_id} className="flex justify-between gap-3 py-2"><span>{item.name}<span className="block text-xs text-ink/55">{item.quantity} × {rupiah(Number(item.unit_cost))} · {BASIS[item.basis]}</span></span><strong className="shrink-0">{rupiah(Number(item.estimate))}</strong></li>)}</ul>
+                      {draft ? <Link className="inline-flex rounded-lg bg-teal px-3 py-2 text-sm font-semibold text-white" to="/pengadaan">{draft.code} · Lihat pengadaan</Link>
+                        : draftEnabled && result.preview_available && (review === supplier
+                          ? <div className="flex flex-wrap items-center gap-3"><button type="button" disabled={!!busy} onClick={() => void confirmDraft(supplier)} className="rounded-lg bg-teal px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? <ButtonSpinner /> : "Konfirmasi simpan draft"}</button><button type="button" onClick={() => setReview(null)} className="text-sm text-ink/60">Batal</button></div>
+                          : <button type="button" disabled={!!busy} className="rounded-lg border border-teal px-3 py-2 text-sm font-semibold text-teal disabled:opacity-50" onClick={() => setReview(supplier)}>Tinjau penyimpanan draft</button>)}
+                    </section>;
+                  })}
+                  <p className="text-xs leading-relaxed text-ink/55">Draft hanya akan tersimpan setelah Anda mengonfirmasi. Persetujuan final tetap dilakukan Owner pada halaman Persetujuan PO.</p>
+                </div>}
+              </> : <>{!!run.plan.length && <ol className="list-decimal space-y-1 pl-5 text-sm">{run.plan.map((step, index) => <li key={index}>{step}</li>)}</ol>}{run.status === "waiting_approval" && <Link to="/pengadaan" className="font-semibold text-teal">Lihat pengadaan</Link>}</>}
+              {canFollow && <label className="flex items-center gap-2 border-t border-line pt-3 text-xs text-ink/60"><input type="checkbox" checked={followUp} onChange={e => setFollowUp(e.target.checked)} /> Gunakan hasil ini sebagai konteks tugas berikutnya</label>}
+            </article>
+          </div>
+        </div>}
+      </div>
+
+      <footer className="shrink-0 border-t border-line bg-surface/90 px-3 py-3 backdrop-blur sm:px-6 sm:py-4 lg:px-10">
+        {error && <p role="alert" className="mx-auto mb-3 max-w-3xl rounded-xl border border-alert/20 bg-alert/5 px-3 py-2 text-sm text-alert">{error}</p>}
+        {busy && <p role="status" className="mx-auto mb-2 max-w-3xl text-xs text-ink/55">{busy}</p>}
+        <form onSubmit={submit} className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-line bg-paper p-2 shadow-sm transition focus-within:border-teal/50 focus-within:ring-2 focus-within:ring-teal/10">
+          <textarea id="task" rows={1} maxLength={1000} value={text} onChange={e => setText(e.target.value)} onKeyDown={submitOnEnter}
+            aria-label="Pesan untuk Asisten AI" placeholder="Tanya soal stok, penjualan, batch, atau pengadaan…" className="max-h-32 min-h-11 min-w-0 flex-1 resize-y bg-transparent px-3 py-3 text-sm outline-none placeholder:text-ink/45" />
+          <span className="hidden self-center px-2 text-xs text-ink/55 sm:inline">Otomatis</span>
+          <button type="submit" disabled={!!busy || text.trim().length < 3} aria-label="Kirim pesan" title="Kirim pesan" className="grid size-11 shrink-0 place-items-center rounded-xl bg-teal text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-40">
+            {busy ? <ButtonSpinner /> : <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>}
+          </button>
+        </form>
+        {!run && <div className="mx-auto mt-3 flex max-w-3xl flex-wrap justify-center gap-2">{SUGGESTIONS.slice(0, 3).map(suggestion => <button type="button" key={suggestion.label} disabled={!!busy} onClick={() => setText(suggestion.prompt)} className="rounded-full border border-line bg-paper px-3 py-1.5 text-xs font-medium text-ink/70 transition hover:border-teal hover:text-teal disabled:opacity-50">{suggestion.label}</button>)}</div>}
+        <p className="mx-auto mt-2 max-w-3xl text-center text-[10px] text-ink/45">Enter untuk mengirim · Shift + Enter untuk baris baru · AI memakai data yang tercatat di aplikasi</p>
+      </footer>
     </div>
-  </div>;
+  </section>;
 }

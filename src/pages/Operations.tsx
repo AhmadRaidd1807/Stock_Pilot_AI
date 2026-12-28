@@ -6,7 +6,7 @@ import ProductPhotoPreview from "../components/ProductPhotoPreview";
 import { rupiah } from "../lib/format";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
-import { Badge, Card, Skeleton, ButtonSpinner, Modal, confirmDialog } from "../components/ui";
+import { Badge, Card, Skeleton, ButtonSpinner, Modal, ReloadButton, confirmDialog } from "../components/ui";
 import { supabase } from "../lib/supabase";
 
 type Module = "products" | "suppliers" | "batches" | "stock-movements" | "sales";
@@ -156,7 +156,7 @@ export default function Operations({module}:{module:Module}){
  setForm(null);show(null);message(note);refresh(n=>n+1)}catch(e){message(e instanceof Error?e.message:"Gagal menyimpan.")}finally{save(false)}}
  return <div className="space-y-4">
  <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-extrabold">{cfg.title}</h1>
-  <div className="flex gap-2">{module==="products"&&<button className={ghost} onClick={()=>setCounting(true)}>Stock opname</button>}{module==="products"&&<button className={ghost} disabled={scanBusy} onClick={()=>setScanner(true)}>Pindai kode</button>}<button className={ghost} onClick={()=>refresh(n=>n+1)}><Icon name="reload"/>Muat ulang</button>{(manager||tx)&&<button className={primary} onClick={()=>open()}><Icon name="add"/>Tambah</button>}</div></div>
+  <div className="flex items-center gap-2">{module==="products"&&<button className={ghost} onClick={()=>setCounting(true)}>Stock opname</button>}{module==="products"&&<button className={ghost} disabled={scanBusy} onClick={()=>setScanner(true)}>Pindai kode</button>}<ReloadButton onClick={()=>refresh(n=>n+1)} label={`Muat ulang ${cfg.title.toLowerCase()}`} />{(manager||tx)&&<button className={primary} onClick={()=>open()}><Icon name="add"/>Tambah</button>}</div></div>
  <Card className="toolbar flex flex-wrap items-center gap-3 py-3"><input className={ctl} aria-label="Cari" placeholder="Cari…" value={query.q??""} onChange={e=>filter("q",e.target.value)}/>
  {module==="products"&&<><input className={ctl} placeholder="Kategori" aria-label="Kategori" onChange={e=>filter("category",e.target.value)}/><select className={ctl} aria-label="Kondisi stok" onChange={e=>filter("stock_status",e.target.value)}>{["","aman","rendah","habis"].map(i=><option key={i} value={i}>{words[i]??"Semua kondisi"}</option>)}</select><Picker source="suppliers" value={query.supplier_id??""} onChange={v=>filter("supplier_id",v)}/></>}
  {module==="suppliers"&&<input type="number" min="0" className={ctl} placeholder="Maks. lead time" aria-label="Maksimum lead time" onChange={e=>filter("max_lead_days",e.target.value)}/>}

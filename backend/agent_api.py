@@ -31,6 +31,7 @@ class Run(BaseModel):
     steps: list[dict] = Field(default_factory=list)
     result: agent.Result | None = None
     drafts: list["Draft"] = Field(default_factory=list)
+    title: str | None = None
 
 
 class Draft(BaseModel):
@@ -77,6 +78,8 @@ async def database(request, headers, method, path, **kwargs):
             code = None
         if code in ("PT409", "23505"):
             raise HTTPException(409, "Data atau draft sudah berubah. Tinjau kembali.")
+        if code in ("PGRST205", "42P01") and path.startswith("agent_run_metadata"):
+            raise HTTPException(503, "Metadata riwayat belum tersedia. Terapkan migrasi 017_agent_run_metadata.sql.")
         if code == "42501":
             raise HTTPException(403, "Database menolak otorisasi tindakan ini.")
         if code == "PGRST202":
@@ -135,6 +138,35 @@ async def related_drafts(request, headers, run_id) -> list[Draft]:
     return [Draft.model_validate(x) for x in rows if x.get("supplier_id")]
 
 
+async def run_metadata(request, headers, user_id, run_ids):
+    if not run_ids:
+        return {}
+    rows = await database(request, headers, "GET", "agent_run_metadata", params={
+        "select": "run_id,title,archived_at", "user_id": f"eq.{user_id}",
+        "run_id": "in.({})".format(",".join(str(value) for value in run_ids)), "limit": 30})
+    return {str(row["run_id"]): row for row in rows if str(row.get("user_id", user_id)) == str(user_id)}
+
+
+async def optional_run_metadata(request, headers, user_id, run_ids):
+    try:
+        return await run_metadata(request, headers, user_id, run_ids)
+    except HTTPException as error:
+        if error.status_code == 503 and "migrasi 017_agent_run_metadata.sql" in str(error.detail):
+            return {}
+        raise
+
+
+async def attach_metadata(request, headers, user_id, runs):
+    metadata = await optional_run_metadata(request, headers, user_id, [run.id for run in runs])
+    visible = []
+    for run in runs:
+        item = metadata.get(str(run.id), {})
+        if item.get("archived_at") is None:
+            run.title = item.get("title") or run.instruction
+            visible.append(run)
+    return visible
+
+
 @router.get("/runs", response_model=History)
 async def history(request: Request, caller: Caller, headers: Headers,
                   limit: Annotated[int, Query(ge=1, le=30)] = 10,
@@ -143,6 +175,7 @@ async def history(request: Request, caller: Caller, headers: Headers,
     rows = await database(request,headers,"GET","agent_runs",params={
         "select":RUN_COLUMNS,"user_id":f"eq.{caller.id}","order":"created_at.desc,id.desc","limit":limit,"offset":offset})
     runs = [public_run(row) for row in rows if str(row.get("user_id"))==str(caller.id)]
+    runs = await attach_metadata(request, headers, caller.id, runs)
     return History(mode=agent.provider_mode() or "simulasi",draft_enabled=agent.action_enabled(),
                    runs=[run for run in runs if not run.result or run.result.actor_role==caller.role])
 
@@ -150,8 +183,35 @@ async def history(request: Request, caller: Caller, headers: Headers,
 @router.get("/runs/{run_id}", response_model=Run)
 async def detail(run_id: UUID, request: Request, caller: Caller, headers: Headers):
     run = await owned_run(run_id,request,caller,headers)
+    metadata = await optional_run_metadata(request, headers, caller.id, [run.id])
+    item = metadata.get(str(run.id), {})
+    if item.get("archived_at") is not None:
+        raise HTTPException(404,"Riwayat tugas tidak ditemukan.")
+    run.title = item.get("title") or run.instruction
     run.drafts = await related_drafts(request,headers,run_id)
     return run
+
+
+class RenameRun(BaseModel):
+    title: str = Field(min_length=1, max_length=80, strip_whitespace=True)
+
+
+@router.patch("/runs/{run_id}/title", response_model=Run)
+async def rename_run(run_id: UUID, body: RenameRun, request: Request, caller: Caller, headers: Headers):
+    await owned_run(run_id, request, caller, headers)
+    await database(request, {**headers, "Prefer": "resolution=merge-duplicates,return=minimal"}, "POST", "agent_run_metadata",
+                   params={"on_conflict": "run_id"}, json={"run_id": str(run_id), "user_id": str(caller.id), "title": body.title})
+    run = await owned_run(run_id, request, caller, headers)
+    run.title = body.title
+    run.drafts = await related_drafts(request, headers, run_id)
+    return run
+
+
+@router.delete("/runs/{run_id}", status_code=204)
+async def archive_run(run_id: UUID, request: Request, caller: Caller, headers: Headers):
+    await owned_run(run_id, request, caller, headers)
+    await database(request, {**headers, "Prefer": "resolution=merge-duplicates,return=minimal"}, "POST", "agent_run_metadata",
+                   params={"on_conflict": "run_id"}, json={"run_id": str(run_id), "user_id": str(caller.id), "archived_at": datetime.now(timezone.utc).isoformat()})
 
 
 @router.post("/runs", status_code=201, response_model=Run)

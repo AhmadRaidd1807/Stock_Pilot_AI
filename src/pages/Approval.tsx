@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Card, Skeleton, ButtonSpinner, confirmDialog } from "../components/ui";
+import { Badge, Card, Skeleton, ButtonSpinner, ReloadButton, confirmDialog } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 import { money } from "../lib/procurement";
@@ -58,7 +58,7 @@ export default function Approval() {
     <div className="flex flex-wrap gap-2">{TABS.map(([key, label]) => <button key={key} aria-pressed={tab === key} onClick={() => { setPage(0); setTab(key); }}
       className={`rounded-full px-4 py-2 text-sm font-semibold ${tab === key ? "bg-ink text-white" : "border border-line bg-surface"}`}>{label} ({orders.filter(o => o.status === key).length})</button>)}</div>
     {message && <p role="status" className="rounded-lg bg-signal/20 p-3 text-sm">{message}</p>}
-    {loadError ? <Card><p role="alert">{loadError}</p><button onClick={()=>load()}>Muat ulang</button></Card> : loading ? <Skeleton variant="list" /> : !list.length ? <Card><p>Tidak ada PO di bagian ini.</p></Card> : <div className="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">{list.map(order => {
+    {loadError ? <Card><div className="flex items-center justify-between gap-3"><p role="alert">{loadError}</p><ReloadButton onClick={()=>void load()} disabled={loading} label="Muat ulang persetujuan" /></div></Card> : loading ? <Skeleton variant="list" /> : !list.length ? <Card><p>Tidak ada PO di bagian ini.</p></Card> : <div className="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">{list.map(order => {
       const total = order.total;
       return <Card key={order.id}>
         <div className="flex flex-wrap items-start justify-between gap-2">
