@@ -45,10 +45,11 @@ export async function accountRequest<T>(path: string, options: RequestInit = {},
   if (!response.ok) {
     const detail = result && typeof result === "object" && "detail" in result ? result.detail : null;
     if (response.status === 404 && path.startsWith("/agent/runs")) {
-      throw new Error(`Rute Asisten AI (${path.split("?")[0]}) belum tersedia di backend aktif. Backend perlu memuat versi terbaru sebelum fitur ini bisa dipakai.`);
+      if (typeof detail === "string" && detail !== "Not Found") throw new Error(detail);
+      throw new Error(`Rute Asisten AI (${path.split("?")[0]}) belum tersedia di backend aktif. Backend perlu dimuat ulang dengan versi terbaru.`);
     }
     // The API provides actionable domain errors for conflicts, validation and availability.
-    const domainError = [403, 409, 422, 500, 502, 503, 504].includes(response.status) && typeof detail === "string";
+    const domainError = [403, 404, 409, 422, 500, 502, 503, 504].includes(response.status) && typeof detail === "string";
     throw new Error("HTTP " + response.status + " — " +
       (domainError ? detail : httpErrors[response.status] || "Permintaan API gagal."));
   }

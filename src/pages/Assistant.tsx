@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Badge, ButtonSpinner, ReloadButton } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
+import { supabase } from "../lib/supabase";
 const formatMoney = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const rupiah = (value: number) => formatMoney.format(value);
 
@@ -25,6 +26,7 @@ interface ReceivedLead {
   };
 }
 interface Result {
+  context: { days: number }; intent: string;
   plan: { id: number; objective: string; status: string; summary: string }[];
   findings: Finding[]; suggestions: Candidate[]; held: { product_id: string | null; reason: string }[];
   warnings: string[]; budget: string | null; estimate: string | null; preview_available: boolean;
@@ -65,6 +67,34 @@ const timestamp = (value: string) => new Date(value).toLocaleString("id-ID", {
   timeZone: "Asia/Jakarta", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
 });
 
+function answerFor(run: Run) {
+  const result = run.result;
+  if (!result) return run.answer || "Hasil belum tersedia.";
+  const parts: string[] = [];
+  if (result.findings.length) {
+    const attention = result.findings.filter(item => item.status !== "aman");
+    parts.push(`Saya memeriksa ${result.findings.length} produk. ${attention.length} produk perlu diperhatikan.`);
+    if (attention.length) {
+      const examples = attention.slice(0, 5).map(item => `${item.name}: stok ${item.stock} ${item.unit}, minimum ${item.minimum}`);
+      const rest = attention.length > 5 ? `, serta ${attention.length - 5} produk lainnya` : "";
+      parts.push(`Prioritas stok: ${examples.join("; ")}${rest}.`);
+    }
+    const expiring = result.findings.filter(item => item.expired_units || item.near_expiry_units);
+    if (expiring.length) {
+      parts.push("Periksa batch: " + expiring.slice(0, 5).map(item => `${item.name} (kedaluwarsa ${item.expired_units}, mendekati ${item.near_expiry_units})`).join("; ") + ".");
+    } else if (["inventory", "expiry", "planning"].includes(result.intent)) {
+      parts.push("Tidak ada batch kedaluwarsa atau mendekati kedaluwarsa pada produk yang diperiksa.");
+    }
+  }
+  if (result.revenue) parts.push(`Penjualan tercatat ${result.revenue.start} sampai ${result.revenue.end}: ${rupiah(Number(result.revenue.total))} dari ${result.revenue.recorded_transactions} transaksi.`);
+  if (result.movement_total !== null) parts.push(`Pergerakan stok: ${result.movement_total} catatan dalam ${result.context.days} hari; ${result.movements.length} ditampilkan.`);
+  if (result.procurement) parts.push(`Pengadaan: ${result.procurement.orders} PO pada periode ${result.procurement.created_from} sampai ${result.procurement.created_through}. Nilai sisa yang disetujui ${rupiah(Number(result.procurement.outstanding_approved_value))}.`);
+  if (result.suggestions.length) parts.push(`Preview pengadaan memuat ${result.suggestions.length} item dengan estimasi ${rupiah(Number(result.estimate))}. Preview belum menyimpan draft.`);
+  if (result.held.length) parts.push("Perlu tindak lanjut: " + result.held.slice(0, 4).map(item => item.reason).join("; ") + (result.held.length > 4 ? "; dan catatan lainnya." : "."));
+  parts.push(...result.warnings.slice(0, 3));
+  return parts.join("\n") || run.answer || "Saya belum mendapat data yang cukup untuk menyimpulkan hasil.";
+}
+
 export default function Assistant() {
   const { user } = useAuth();
   if (!user || (user.role !== "Owner" && user.role !== "Admin")) {
@@ -101,7 +131,16 @@ function AgentWorkspace() {
       .then(data => {
         if (controller.signal.aborted) return;
         setDraftEnabled(data.draft_enabled);
-        if (version === historyVersion.current) setRuns(data.runs);
+        if (version !== historyVersion.current) return;
+        if (!supabase) throw new Error("Koneksi Supabase belum tersedia untuk membaca metadata percakapan.");
+        return supabase.from("agent_run_metadata").select("run_id,title,archived_at")
+          .then(({ data: metadata, error }) => {
+            if (controller.signal.aborted) return;
+            if (error) throw new Error("Metadata riwayat tidak dapat dimuat. Periksa akses tabel agent_run_metadata.");
+            const byId = new Map((metadata ?? []).map(item => [item.run_id, item]));
+            setRuns(data.runs.filter(item => byId.get(item.id)?.archived_at == null)
+              .map(item => ({ ...item, title: byId.get(item.id)?.title ?? item.title ?? null })));
+          });
       })
       .catch(error => { if (!controller.signal.aborted) setError(message(error)); });
     return () => controller.abort();
@@ -138,7 +177,7 @@ function AgentWorkspace() {
     setSelected(id); setReview(null); setQuantities({});
     await perform("Memuat riwayat tugas", async signal => {
       const current = await accountRequest<Run>("/agent/runs/" + id, { signal });
-      if (!signal.aborted) saveRun(current);
+      if (!signal.aborted) saveRun({ ...current, title: current.title ?? runs.find(item => item.id === id)?.title ?? null });
     });
   }
 
@@ -180,11 +219,11 @@ function AgentWorkspace() {
     const title = editTitle.trim();
     if (!title || title.length > 80) return;
     await perform("Menyimpan nama percakapan", async signal => {
-      const updated = await accountRequest<Run>(`/agent/runs/${item.id}/title`, {
-        method: "PATCH", body: JSON.stringify({ title }), signal,
-      });
+      if (!supabase) throw new Error("Koneksi Supabase belum tersedia.");
+      const { error } = await supabase.from("agent_run_metadata").upsert({ run_id: item.id, title }, { onConflict: "run_id" });
+      if (error) throw new Error(error.code === "42501" ? "Akun ini tidak memiliki izin mengubah riwayat." : "Nama riwayat gagal disimpan. Periksa akses tabel metadata.");
       if (!signal.aborted) {
-        setRuns(items => items.map(row => row.id === item.id ? { ...row, title: updated.title ?? title } : row));
+        setRuns(items => items.map(row => row.id === item.id ? { ...row, title } : row));
         if (selected === item.id && run) setSelected(item.id);
         setEditingRun(""); setMenuRun("");
       }
@@ -194,7 +233,9 @@ function AgentWorkspace() {
   async function deleteConversation(item: Run) {
     if (!window.confirm(`Hapus riwayat “${item.title || titleOf(item.instruction)}”?`)) return;
     await perform("Menghapus riwayat percakapan", async signal => {
-      await accountRequest<void>(`/agent/runs/${item.id}`, { method: "DELETE", signal });
+      if (!supabase) throw new Error("Koneksi Supabase belum tersedia.");
+      const { error } = await supabase.from("agent_run_metadata").upsert({ run_id: item.id, archived_at: new Date().toISOString() }, { onConflict: "run_id" });
+      if (error) throw new Error(error.code === "42501" ? "Akun ini tidak memiliki izin menghapus riwayat." : "Riwayat gagal dihapus. Periksa akses tabel metadata.");
       if (!signal.aborted) {
         setRuns(items => items.filter(row => row.id !== item.id));
         if (selected === item.id) {
@@ -324,7 +365,7 @@ function AgentWorkspace() {
             <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-teal/10 text-teal"><svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zM19 16v5M16.5 18.5h5" /></svg></div>
             <article className="min-w-0 flex-1 space-y-4 rounded-3xl rounded-tl-md border border-line bg-surface p-4 shadow-sm sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-bold">StockPilot AI</p><p className="text-xs text-ink/50">{run.mode === "llm" ? "Analisis AI" : "Analisis operasional"}</p></div><Badge tone={STATUS[run.status].tone}>{STATUS[run.status].label}</Badge></div>
-              <p className="whitespace-pre-wrap text-sm leading-7">{run.answer || "Hasil belum tersedia."}</p>
+              <p className="whitespace-pre-wrap text-sm leading-7">{answerFor(run)}</p>
               {run.mode === "simulasi" && <p className="rounded-xl bg-paper px-3 py-2 text-xs text-ink/60">Menggunakan rencana operasional otomatis.</p>}
               {result ? <>
                 {!!result.plan.length && <details className="rounded-xl border border-line px-3 py-2"><summary className="cursor-pointer text-sm font-semibold">Rencana dan hasil langkah</summary>
