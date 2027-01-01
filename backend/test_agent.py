@@ -134,6 +134,7 @@ class AgentTest(unittest.TestCase):
 
     def test_formula(self):
         item, reason=candidate(evidence())
+        assert item is not None
         self.assertEqual(item.quantity,15)
         self.assertEqual(item.estimate,"1.50")
         self.assertIsNone(reason)
@@ -143,6 +144,12 @@ class AgentTest(unittest.TestCase):
             self.assertIsNotNone(candidate(row)[1])
             row["procurement"][key]=0
         self.assertIsNotNone(candidate(row,11)[1])
+
+    def test_rate_limit_blocks_eleventh_message(self):
+        for _ in range(10):
+            self.assertEqual(self.start().status_code,201)
+        self.assertEqual(self.start().status_code,429)
+        self.assertEqual(len(self.rows),10)
 
     def test_ephemeral_analysis_does_not_write_history(self):
         response=self.start(persist=False,use_provider=False)

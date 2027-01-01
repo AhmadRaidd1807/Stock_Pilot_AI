@@ -20,6 +20,7 @@ else:
 router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
 RUN_COLUMNS = "id,user_id,instruction,mode,status,plan,steps,answer,created_at,finished_at"
 HISTORY_LIMIT = 100
+RATE_PER_MINUTE = 10
 
 
 class Run(BaseModel):
@@ -93,6 +94,16 @@ async def database(request, headers, method, path, **kwargs):
         return response.json()
     except ValueError:
         raise HTTPException(502, "Respons database tidak valid.") from None
+
+
+async def limit_rate(request, headers, user_id):
+    """Counted in the database, so the limit holds across serverless instances."""
+    since = datetime.now(timezone.utc) - timedelta(minutes=1)
+    rows = await database(request, headers, "GET", "agent_runs", params={
+        "select": "id", "user_id": f"eq.{user_id}", "created_at": "gte." + since.isoformat(),
+        "limit": RATE_PER_MINUTE})
+    if len(rows) >= RATE_PER_MINUTE:
+        raise HTTPException(429, "Terlalu banyak pesan. Tunggu sebentar, lalu coba lagi.")
 
 
 def public_run(row) -> Run:
@@ -292,6 +303,11 @@ def chat_history(turns: list[Run]) -> list[dict]:
 @router.post("/runs", status_code=201, response_model=Run)
 async def start(request: Request, caller: Caller, headers: Headers, body: agent.Instruction):
     manager(caller)
+    # Runs that are not saved cannot be counted, so they never reach the paid provider.
+    if not body.persist:
+        body.use_provider = False
+    else:
+        await limit_rate(request, headers, caller.id)
     previous, supplier_order, turns, prior, conversation = None, [], [], None, None
     if body.follow_up_run_id:
         prior = await owned_run(body.follow_up_run_id,request,caller,headers)

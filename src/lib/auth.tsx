@@ -11,6 +11,9 @@ interface Context {
 }
 const AuthCtx = createContext<Context>(null!);
 export const useAuth = () => useContext(AuthCtx);
+const IDLE_LIMIT = 15 * 60 * 1000;
+// Disimpan di localStorage supaya semua tab berbagi waktu aktivitas terakhir.
+const ACTIVITY_KEY = "stockpilot-last-activity";
 const roles = new Map<string, Role>([["owner", "Owner"], ["admin", "Admin"], ["staf", "Staf"]]);
 
 function loginError(error: { code?: string; message: string; status?: number }) {
@@ -42,6 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearTimeout(restoreTimer);
       if (!session) {
         loaded.current = null;
+        try { localStorage.removeItem(ACTIVITY_KEY); } catch { /* storage diblokir */ }
         setUser(null);
         setLoading(false);
         return;
@@ -79,6 +83,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     return () => { clearTimeout(restoreTimer); version++; data.subscription.unsubscribe(); };
   }, []);
+  // Keluar otomatis kalau tidak ada aktivitas, termasuk saat aplikasi dibuka lagi.
+  useEffect(() => {
+    if (!supabase || !user?.id) return;
+    let last = Date.now(), done = false;
+    const read = () => { try { return Number(localStorage.getItem(ACTIVITY_KEY)) || last; } catch { return last; } };
+    const write = () => { last = Date.now(); try { localStorage.setItem(ACTIVITY_KEY, String(last)); } catch { /* storage diblokir */ } };
+    const check = () => {
+      if (done || Date.now() - read() < IDLE_LIMIT) return false;
+      done = true;
+      void logout().then(() => setError("Kamu keluar otomatis karena tidak aktif 15 menit. Masuk kembali."));
+      return true;
+    };
+    const active = () => { if (!check() && !done && Date.now() - read() > 5000) write(); };
+    const saved = (() => { try { return localStorage.getItem(ACTIVITY_KEY); } catch { return null; } })();
+    if (!saved || !check()) write();
+    const events = ["pointerdown", "pointermove", "keydown", "scroll", "touchstart"];
+    events.forEach(name => window.addEventListener(name, active, { capture: true, passive: true }));
+    document.addEventListener("visibilitychange", check);
+    const timer = window.setInterval(check, 30000);
+    return () => {
+      events.forEach(name => window.removeEventListener(name, active, { capture: true }));
+      document.removeEventListener("visibilitychange", check);
+      clearInterval(timer);
+    };
+  }, [user?.id]);
   async function signIn(email: string, password: string) {
     if (!supabase) return "Konfigurasi Supabase belum lengkap.";
     setError("");

@@ -18,7 +18,7 @@ export function CountUp({ value }: { value: number }) {
 }
 
 // Popup: <dialog> bawaan browser, jadi Esc dan fokus sudah diurus.
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Modal({ title, onClose, children, wide, narrow }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; narrow?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -29,7 +29,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   return (
     <dialog ref={ref} aria-label={title} onCancel={e => { e.preventDefault(); onClose(); }}
       onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
-      className={`m-auto max-h-[90dvh] ${wide ? "w-[min(48rem,calc(100%-2rem))]" : "w-[min(42rem,calc(100%-2rem))]"} overflow-y-auto rounded-2xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-black/55`}>
+      className={`m-auto max-h-[90dvh] ${wide ? "w-[min(48rem,calc(100%-2rem))]" : narrow ? "w-[min(26rem,calc(100%-2rem))]" : "w-[min(42rem,calc(100%-2rem))]"} overflow-y-auto rounded-2xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-black/55`}>
       <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-5">
         <div className="mb-4 flex items-center justify-between gap-3">
           <h2 className="text-lg font-bold">{title}</h2>
