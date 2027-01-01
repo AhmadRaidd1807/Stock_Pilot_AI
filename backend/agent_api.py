@@ -1,8 +1,10 @@
 """Authenticated Phase 5 entry points and the explicit draft confirmation boundary."""
-from datetime import datetime, timezone
+import os
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -17,6 +19,7 @@ else:
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
 RUN_COLUMNS = "id,user_id,instruction,mode,status,plan,steps,answer,created_at,finished_at"
+HISTORY_LIMIT = 100
 
 
 class Run(BaseModel):
@@ -32,6 +35,7 @@ class Run(BaseModel):
     result: agent.Result | None = None
     drafts: list["Draft"] = Field(default_factory=list)
     title: str | None = None
+    conversation_id: UUID | None = None
 
 
 class Draft(BaseModel):
@@ -94,17 +98,24 @@ async def database(request, headers, method, path, **kwargs):
 def public_run(row) -> Run:
     steps, structured = [], None
     entries = row.get("steps")
+    conversation = row.get("id")
     for item in entries[:12] if isinstance(entries,list) else []:
         if not isinstance(item, dict):
             continue
-        if item.get("tool") == "structured_result":
+        if item.get("tool") == "conversation":
+            # Older runs have no marker and stay as their own one-message conversation.
+            try:
+                conversation = UUID(str(item.get("id")))
+            except ValueError:
+                pass
+        elif item.get("tool") == "structured_result":
             try:
                 structured = agent.Result.model_validate(item["result"])
             except (KeyError, ValidationError):
                 continue
         elif {"tool", "summary", "ok"} <= item.keys():
             steps.append({"tool": str(item["tool"])[:80], "summary": str(item["summary"])[:300], "ok": item["ok"] is True})
-    clean = {**row, "steps": steps, "result": structured}
+    clean = {**row, "steps": steps, "result": structured, "conversation_id": conversation}
     visible = (clean.get("instruction"),clean.get("answer"),clean.get("plan"),clean.get("steps"))
     if any(agent.CREDENTIAL.search(str(value or "")) for value in visible):
         clean["instruction"] = "Riwayat tugas disembunyikan karena memuat data sensitif."
@@ -143,7 +154,7 @@ async def run_metadata(request, headers, user_id, run_ids):
         return {}
     rows = await database(request, headers, "GET", "agent_run_metadata", params={
         "select": "run_id,title,archived_at", "user_id": f"eq.{user_id}",
-        "run_id": "in.({})".format(",".join(str(value) for value in run_ids)), "limit": 30})
+        "run_id": "in.({})".format(",".join(str(value) for value in run_ids)), "limit": len(run_ids)})
     return {str(row["run_id"]): row for row in rows if str(row.get("user_id", user_id)) == str(user_id)}
 
 
@@ -167,9 +178,39 @@ async def attach_metadata(request, headers, user_id, runs):
     return visible
 
 
+class Usage(BaseModel):
+    used: int
+    limit: int
+    resets_at: datetime
+
+
+def quota_window(now: datetime) -> tuple[datetime, datetime]:
+    """Gemini daily quotas reset at midnight Pacific time."""
+    try:
+        pacific = ZoneInfo("America/Los_Angeles")
+    except ZoneInfoNotFoundError:  # Windows without the tzdata package
+        pacific = timezone(timedelta(hours=-8))
+    start = now.astimezone(pacific).replace(hour=0, minute=0, second=0, microsecond=0)
+    return start.astimezone(timezone.utc), (start + timedelta(days=1)).astimezone(timezone.utc)
+
+
+@router.get("/usage", response_model=Usage | None)
+async def usage(request: Request, caller: Caller, headers: Headers):
+    """An estimate from this app's own history. The provider does not report what is left."""
+    manager(caller)
+    limit = os.getenv("LLM_DAILY_LIMIT", "").strip()
+    if not limit.isdigit() or not int(limit) or agent.provider_mode() != "llm":
+        return None
+    start, end = quota_window(datetime.now(timezone.utc))
+    # No user filter: the quota is shared by every manager using the same key.
+    rows = await database(request, headers, "GET", "agent_runs", params={
+        "select": "id", "mode": "eq.llm", "created_at": "gte." + start.isoformat(), "limit": 1000})
+    return Usage(used=len(rows), limit=int(limit), resets_at=end)
+
+
 @router.get("/runs", response_model=History)
 async def history(request: Request, caller: Caller, headers: Headers,
-                  limit: Annotated[int, Query(ge=1, le=30)] = 10,
+                  limit: Annotated[int, Query(ge=1, le=HISTORY_LIMIT)] = 10,
                   offset: Annotated[int, Query(ge=0, le=500)] = 0):
     manager(caller)
     rows = await database(request,headers,"GET","agent_runs",params={
@@ -214,28 +255,64 @@ async def archive_run(run_id: UUID, request: Request, caller: Caller, headers: H
                    params={"on_conflict": "run_id"}, json={"run_id": str(run_id), "user_id": str(caller.id), "archived_at": datetime.now(timezone.utc).isoformat()})
 
 
+async def conversation_runs(request, caller, headers, conversation_id) -> list[Run]:
+    """Earlier turns of one conversation, oldest first, limited to this user and role."""
+    rows = await database(request, headers, "GET", "agent_runs", params={
+        "select": RUN_COLUMNS, "user_id": f"eq.{caller.id}", "order": "created_at.desc,id.desc",
+        "limit": HISTORY_LIMIT})
+    runs = [public_run(row) for row in rows if str(row.get("user_id")) == str(caller.id)]
+    return [run for run in reversed(runs) if run.conversation_id == conversation_id
+            and (not run.result or run.result.actor_role == caller.role)]
+
+
+def chat_history(turns: list[Run]) -> list[dict]:
+    """Only the user's words and chat replies. Answers built from business data are never sent."""
+    messages = []
+    for run in turns[-6:]:
+        if agent.CREDENTIAL.search(run.instruction):
+            continue
+        messages.append({"role": "user", "content": run.instruction})
+        chat = run.result and run.result.intent == "chat"
+        messages.append({"role": "assistant", "content": run.result.summary[:1000] if chat
+                         else "(Data toko sudah ditampilkan oleh aplikasi.)"})
+    return messages
+
+
 @router.post("/runs", status_code=201, response_model=Run)
 async def start(request: Request, caller: Caller, headers: Headers, body: agent.Instruction):
     manager(caller)
-    previous, supplier_order = None, []
+    previous, supplier_order, turns, prior, conversation = None, [], [], None, None
     if body.follow_up_run_id:
         prior = await owned_run(body.follow_up_run_id,request,caller,headers)
-        if prior.result and prior.status in ("completed","waiting_approval"):
-            previous = prior.result.context
-            supplier_order = [row.supplier_id for row in prior.result.suppliers if row.supplier_id]
-        else:
+        if not prior.result or prior.status not in ("completed","waiting_approval"):
             raise HTTPException(409, "Tugas sebelumnya belum memiliki konteks yang dapat digunakan.")
+        conversation = prior.conversation_id
+    if body.conversation_id:
+        root = await owned_run(body.conversation_id,request,caller,headers)
+        conversation = root.conversation_id
+        turns = await conversation_runs(request,caller,headers,conversation)
+        # Reuse the earlier filters only when the message points back at them.
+        if not prior and agent.agent_chat.refers_back(body.instruction):
+            prior = next((run for run in reversed(turns) if run.result and run.result.intent != "chat"
+                          and run.status in ("completed","waiting_approval")), None)
+    if prior:
+        previous = prior.result.context
+        supplier_order = [row.supplier_id for row in prior.result.suppliers if row.supplier_id]
     mode = (agent.provider_mode() if body.use_provider else None) or "simulasi"
     now = datetime.now(timezone.utc)
-    run = Run(id=uuid4(),instruction=body.instruction,mode=mode,status="running",created_at=now)
+    run_id = uuid4()
+    run = Run(id=run_id,instruction=body.instruction,mode=mode,status="running",created_at=now,
+              conversation_id=conversation or run_id)
     if body.persist:
         created = await database(request,{**headers,"Prefer":"return=representation"},"POST","agent_runs",json={
-            "id":str(run.id),"user_id":str(caller.id),"instruction":run.instruction,"mode":mode},params={"select":"id"})
+            "id":str(run.id),"user_id":str(caller.id),"instruction":run.instruction,"mode":mode,
+            "steps":[{"tool":"conversation","id":str(run.conversation_id)}]},params={"select":"id"})
         if created != [{"id":str(run.id)}]:
             raise HTTPException(502,"Riwayat awal agen tidak dapat diverifikasi.")
     try:
-        run.result = await agent.execute(request,caller,headers,body,previous,supplier_order)
-        run.status = "completed" if any(s.status=="completed" for s in run.result.plan) else "failed"
+        run.result = await agent.execute(request,caller,headers,body,previous,supplier_order,chat_history(turns))
+        run.status = "completed" if run.result.intent=="chat" or any(
+            s.status=="completed" for s in run.result.plan) else "failed"
         run.answer = run.result.summary
         run.plan = [step.objective for step in run.result.plan]
         run.steps = [{"tool":s.tool,"summary":s.summary,"ok":s.status=="completed"} for s in run.result.plan]
@@ -246,7 +323,7 @@ async def start(request: Request, caller: Caller, headers: Headers, body: agent.
         run.answer = "Analisis berhenti sebelum bukti lengkap tersedia. Mulai analisis baru."
     run.finished_at = datetime.now(timezone.utc)
     if body.persist:
-        stored = list(run.steps)
+        stored = [*run.steps, {"tool":"conversation","id":str(run.conversation_id)}]
         if run.result:
             stored.append({"tool":"structured_result","result":run.result.model_dump(mode="json")})
         updated = await database(request,{**headers,"Prefer":"return=representation"},"PATCH","agent_runs",

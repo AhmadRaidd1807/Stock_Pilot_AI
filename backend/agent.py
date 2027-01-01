@@ -1,6 +1,7 @@
 """Phase 5 planning, bounded analytics tools and deterministic draft previews."""
 import asyncio
 import json
+import logging
 import os
 import re
 from decimal import Decimal
@@ -16,12 +17,18 @@ if __package__:
 else:
     import analytics
 
+if __package__:
+    from . import agent_chat
+else:
+    import agent_chat
+
 MANAGERS = ("owner", "admin")
 MAX_PRODUCTS = 40
 MAX_STEPS = 5
 READ_TIMEOUT = 11
 RUN_TIMEOUT = 40
 PROVIDER_TIMEOUT = 7
+logger = logging.getLogger("stockpilot.agent")
 Money = Annotated[Decimal, Field(ge=0, max_digits=14, decimal_places=2)]
 Scope = Literal["all", "habis", "rendah"]
 Tool = Literal["inventory", "recorded_revenue", "procurement", "movements"]
@@ -42,13 +49,14 @@ class RequestedLine(StrictModel):
 
 
 class Instruction(StrictModel):
-    instruction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=1000)]
+    instruction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
     budget: Money | None = None
     days: Literal[7, 14, 30, 60, 90] | None = None
     product: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] | None = None
     supplier_id: UUID | None = None
     supplier: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] | None = None
     follow_up_run_id: UUID | None = None
+    conversation_id: UUID | None = None
     items: list[RequestedLine] = Field(default_factory=list, max_length=20)
     persist: bool = True
     use_provider: bool = True
@@ -284,6 +292,17 @@ def parse_provider_plan(payload: object) -> tuple[list[Tool], str]:
 
 async def provider_tools(client: httpx.AsyncClient, instruction: str) -> list[Tool]:
     """Only a tool plan is accepted. Evidence, prices, credentials and results stay server-side."""
+    response = await provider_post(client, provider_payload(instruction, os.environ["LLM_MODEL"]))
+    if response is None:
+        return []
+    try:
+        tools, _ = parse_provider_plan(response)
+        return tools
+    except ValueError:
+        return []
+
+
+async def provider_post(client: httpx.AsyncClient, payload: dict) -> object | None:
     root = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     # Accept the Gemini API origin as well as its full documented OpenAI-compatible base URL.
     # Google's compatibility endpoint is /v1beta/openai/chat/completions.
@@ -291,7 +310,6 @@ async def provider_tools(client: httpx.AsyncClient, instruction: str) -> list[To
         root += "/v1beta/openai"
     elif root == "https://generativelanguage.googleapis.com/v1beta":
         root += "/openai"
-    payload = provider_payload(instruction, os.environ["LLM_MODEL"])
     for attempt in range(2):
         try:
             async with asyncio.timeout(PROVIDER_TIMEOUT):
@@ -302,18 +320,34 @@ async def provider_tools(client: httpx.AsyncClient, instruction: str) -> list[To
         except (httpx.TransportError, TimeoutError):
             if not attempt:
                 continue
-            return []
+            logger.warning("LLM tidak merespons (timeout atau koneksi).")
+            return None
         if response.status_code in (429, 500, 502, 503, 504) and not attempt:
             continue
-        if response.is_error or len(response.content) > 16384:
-            return []
+        # Gemini can attach large metadata to replies, so the cap is generous.
+        if response.is_error or len(response.content) > 65536:
+            logger.warning("LLM menolak permintaan: HTTP %s, model %s", response.status_code, os.getenv("LLM_MODEL"))
+            return None
         try:
-            tools, _ = parse_provider_plan(response.json())
-            return tools
+            return response.json()
         except ValueError:
-            return []
+            return None
 
-    return []
+    return None
+
+
+async def provider_chat(client: httpx.AsyncClient, instruction: str, history: list[dict]) -> tuple[str, list[Tool]]:
+    """Reply conversationally, or ask for read tools. No database evidence is sent."""
+    payload = provider_payload(instruction, os.environ["LLM_MODEL"])
+    payload["messages"] = [{"role": "system", "content": agent_chat.SYSTEM_PROMPT},
+                           *history, {"role": "user", "content": instruction}]
+    data = await provider_post(client, payload)
+    if data is None:
+        return "", []
+    tools, status = parse_provider_plan(data)
+    if status != "PLAIN_TEXT":
+        return "", tools
+    return data["choices"][0]["message"]["content"].strip()[:4000], []
 
 
 def make_plan(intent: str, provider: list[Tool]) -> list[Step]:
@@ -334,37 +368,9 @@ def make_plan(intent: str, provider: list[Tool]) -> list[Step]:
     return [Step(id=i, tool=tool, objective=labels[tool], depends_on=[1] if tool=="movements" else []) for i, tool in enumerate(tools[:MAX_STEPS], 1)]
 
 
-def summarize_result(result: Result) -> str:
+def summarize_result(result: Result, question: str = "") -> str:
     """Answer in plain Indonesian using only the evidence collected by the tools."""
-    parts: list[str] = []
-    if result.findings:
-        attention = [row for row in result.findings if row.status != "aman"]
-        parts.append(f"Saya memeriksa {len(result.findings)} produk. {len(attention)} produk perlu diperhatikan.")
-        if attention:
-            examples = [f"{row.name}: stok {row.stock} {row.unit}, batas minimum {row.minimum}" for row in attention[:5]]
-            suffix = f" dan {len(attention) - 5} produk lainnya" if len(attention) > 5 else ""
-            parts.append("Prioritas stok: " + "; ".join(examples) + suffix + ".")
-        expired = [row for row in result.findings if row.expired_units or row.near_expiry_units]
-        if expired:
-            examples = [f"{row.name} (kedaluwarsa {row.expired_units}, mendekati {row.near_expiry_units})" for row in expired[:5]]
-            suffix = f"; dan {len(expired) - 5} produk lainnya" if len(expired) > 5 else ""
-            parts.append("Periksa batch: " + "; ".join(examples) + suffix + ".")
-        elif result.intent in ("inventory", "expiry", "planning"):
-            parts.append("Tidak ada batch kedaluwarsa atau mendekati kedaluwarsa pada produk yang diperiksa.")
-    if result.revenue:
-        parts.append(f"Penjualan tercatat selama {result.context.days} hari: Rp{result.revenue.total} dari {result.revenue.recorded_transactions} transaksi.")
-    if result.movement_total is not None:
-        parts.append(f"Pergerakan stok: {result.movement_total} catatan dalam {result.context.days} hari; {len(result.movements)} ditampilkan.")
-    if result.procurement:
-        parts.append(f"Pengadaan: {result.procurement.orders} PO pada periode {result.procurement.created_from} sampai {result.procurement.created_through}. Nilai sisa yang disetujui Rp{result.procurement.outstanding_approved_value}.")
-    if result.suggestions:
-        parts.append(f"Preview pengadaan memuat {len(result.suggestions)} item dengan estimasi Rp{result.estimate or '0,00'}. Preview belum menyimpan draft.")
-    if result.held:
-        suffix = "; dan catatan lain" if len(result.held) > 4 else ""
-        parts.append("Perlu tindak lanjut: " + "; ".join(row.reason for row in result.held[:4]) + suffix + ".")
-    if result.warnings:
-        parts.extend(result.warnings[:3])
-    return "\n".join(parts) if parts else "Saya belum mendapat data yang cukup untuk menyimpulkan hasil. Coba sebutkan produk atau periode yang ingin diperiksa."
+    return agent_chat.summarize(result, question)
 
 
 def candidate(row: dict, requested: int | None = None) -> tuple[Candidate | None, str | None]:
@@ -459,10 +465,25 @@ async def fetch_evidence(request, caller, headers, context: Context, ids: list[U
 
 
 async def execute(request, caller, headers, body: Instruction, previous: Context | None = None,
-                  supplier_order: list[UUID] | None = None) -> Result:
+                  supplier_order: list[UUID] | None = None, history: list[dict] | None = None) -> Result:
     if caller.role not in MANAGERS:
         raise HTTPException(403, "Agen hanya untuk Owner atau Admin.")
     async with asyncio.timeout(RUN_TIMEOUT):
+        use_llm = body.use_provider and provider_mode() == "llm"
+        choices, llm_failed = [], False
+        kind = agent_chat.classify(body)
+        if kind != "data":
+            reply = ""
+            if use_llm:
+                reply, choices = await provider_chat(request.app.state.llm, body.instruction, history or [])
+                llm_failed = not reply and not choices
+            if not choices and (reply or kind != "unknown" or not use_llm or llm_failed):
+                # A chat turn reads no business data.
+                result = Result(actor_role=caller.role, context=previous or Context(), intent="chat", plan=[])
+                result.summary = reply or agent_chat.fallback(kind)
+                if llm_failed:
+                    result.warnings.append("Layanan AI sedang tidak merespons, jadi jawaban ini memakai balasan bawaan.")
+                return result
         match = re.search(r"\b(?:pemasok|supplier)\s*:\s*([^\n;,]{1,120})",body.instruction,re.I)
         supplier_name = body.supplier or (match[1].strip() if match else None)
         if supplier_name and not body.supplier_id:
@@ -478,8 +499,7 @@ async def execute(request, caller, headers, body: Instruction, previous: Context
         result = Result(actor_role=caller.role,context=context,intent=intent,plan=[],
                         budget=money(budget) if budget is not None else None)
         rows = []
-        choices = []
-        if body.use_provider and provider_mode() == "llm":
+        if use_llm and not choices:
             choices = await provider_tools(request.app.state.llm, body.instruction)
             if not choices:
                 result.warnings.append("Planner AI tidak tersedia. Agen memakai rencana tetap.")
@@ -573,5 +593,5 @@ async def execute(request, caller, headers, body: Instruction, previous: Context
         result.warnings.append("Cakupan penjualan belum terverifikasi. Selisih stok minimum adalah indikasi operasional.")
     if incomplete and intent!="planning":
         result.held.append(Held(reason="Pemasok belum dapat dipastikan. Gunakan format pemasok: Nama Pemasok."))
-    result.summary = summarize_result(result)
+    result.summary = summarize_result(result, body.instruction)
     return result

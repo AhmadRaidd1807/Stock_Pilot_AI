@@ -104,6 +104,11 @@ html.theme-fade, html.theme-fade * { transition: background-color .35s ease, col
   .stack td::before { content: attr(data-label); flex-shrink: 0; font-size: .85rem; opacity: .55; text-align: left; }
 }
 
+/* Navigasi bawah disembunyikan saat keyboard HP terbuka */
+@media (max-width: 767px) and (pointer: coarse) {
+  body:has(textarea:focus) .bottom-nav { display: none; }
+}
+
 /* ===== Dropdown ===== */
 select:not([multiple]) {
   appearance: none; cursor: pointer; min-height: 2.6rem; padding-right: 2.4rem !important;

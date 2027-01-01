@@ -1,4 +1,4 @@
-import { createContext, ReactNode, useContext, useEffect, useState } from "react";
+import { createContext, ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase";
 import { Role, User } from "./types";
 
@@ -26,6 +26,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(Boolean(supabase));
   const [error, setError] = useState("");
+  // Supabase mengulang SIGNED_IN setiap tab aktif lagi. Profil yang sama tidak perlu layar muat.
+  const loaded = useRef<string | null>(null);
   useEffect(() => {
     const client = supabase;
     if (!client) return;
@@ -38,11 +40,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const request = ++version;
       clearTimeout(restoreTimer);
       if (!session) {
+        loaded.current = null;
         setUser(null);
         setLoading(false);
         return;
       }
-      if (_event === "SIGNED_IN" || _event === "INITIAL_SESSION") setLoading(true);
+      if ((_event === "SIGNED_IN" || _event === "INITIAL_SESSION") && loaded.current !== session.user.id) setLoading(true);
       // Run after the auth callback releases the SDK session lock.
       setTimeout(async () => {
         if (request !== version) return;
@@ -50,17 +53,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const result = await client.from("profiles").select("full_name,role").eq("id", session.user.id).maybeSingle();
           if (request !== version) return;
           const role = roles.get(result.data?.role);
+          // Gangguan sesaat saat kembali ke tab tidak boleh mengeluarkan pengguna.
+          if (result.error && result.status !== 401 && loaded.current === session.user.id) return;
           if (result.error || !result.data || !role) {
+            loaded.current = null;
             setUser(null);
             setError(result.status === 401 ? "Sesi telah berakhir. Masuk kembali." :
               result.error ? "Gagal membaca profil. Periksa koneksi dan izin akses." :
               !result.data ? "Profil pengguna tidak ditemukan. Hubungi Admin." : "Role pengguna tidak dikenali. Hubungi Admin.");
             return;
           }
+          loaded.current = session.user.id;
           setUser({ id: session.user.id, name: result.data.full_name || session.user.email || "Pengguna", role });
           setError("");
         } catch {
-          if (request !== version) return;
+          if (request !== version || loaded.current === session.user.id) return;
           setUser(null);
           setError("Profil gagal diverifikasi. Periksa koneksi atau hubungi Admin, lalu masuk kembali.");
         } finally {

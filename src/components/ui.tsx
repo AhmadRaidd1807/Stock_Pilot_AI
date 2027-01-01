@@ -63,7 +63,7 @@ export const Skeleton = ({ variant }: { variant: "dashboard" | "table" | "list" 
       <div className="hidden w-52 space-y-3 md:block">{rows(9, "h-9")}</div>
       <div className="flex-1 space-y-5"><Bone className="h-10 w-64" /><Bone className="h-40" /><Bone className="h-72" /></div>
     </div>,
-    login: <div className="grid min-h-dvh bg-white md:grid-cols-2">
+    login: <div className="grid min-h-dvh bg-surface md:grid-cols-2">
       <div className="hidden bg-ink/90 p-14 md:block"><Bone className="h-12 w-56" /><Bone className="mt-8 h-40" /></div>
       <div className="grid place-items-center p-8"><div className="w-full max-w-sm space-y-4"><Bone className="h-12 w-44" />{rows(3, "h-12")}<Bone className="h-12" /></div></div>
     </div>,
