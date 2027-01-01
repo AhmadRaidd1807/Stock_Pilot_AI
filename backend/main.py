@@ -21,6 +21,7 @@ if __package__:  # lokal: dijalankan sebagai backend.main
     from .operations import router as operations_router
     from .analytics import router as analytics_router
     from .smart_inventory import router as smart_inventory_router
+    from .automation import router as automation_router
     from .security import Caller, Headers, Profile, PROFILE_FIELDS, checked
 else:  # service Vercel dengan root "backend"
     from agent_api import router as agent_router
@@ -28,6 +29,7 @@ else:  # service Vercel dengan root "backend"
     from operations import router as operations_router
     from analytics import router as analytics_router
     from smart_inventory import router as smart_inventory_router
+    from automation import router as automation_router
     from security import Caller, Headers, Profile, PROFILE_FIELDS, checked
 
 # Isolated test processes may opt out; normal deployments keep the existing behavior.
@@ -57,6 +59,7 @@ app.include_router(operations_router)
 app.include_router(procurement_router)
 app.include_router(analytics_router)
 app.include_router(smart_inventory_router)
+app.include_router(automation_router)
 frontend_origin = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173").strip().rstrip("/")
 local_origins = [f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (5173, 5174)]
 allowed_origins = local_origins if frontend_origin in local_origins else [frontend_origin]

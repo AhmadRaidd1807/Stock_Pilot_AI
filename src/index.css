@@ -13,7 +13,8 @@
   --color-surface-soft: #f7faf8;
 }
 html { font-size: 14px; scroll-behavior: smooth; }
-* { scrollbar-width: thin; scrollbar-color: rgb(34 49 42 / .22) transparent; }
+/* Scrollbar samar, warnanya ikut tema terang/gelap */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--color-teal) 28%, transparent) transparent; }
 body { background: linear-gradient(135deg, #d5e3db 0%, #e9eeea 45%, #eee5d8 100%) fixed; color: var(--color-ink); font-family: var(--font-sans); }
 .dark {
   --color-ink: #f1f6f4;
@@ -27,7 +28,6 @@ body { background: linear-gradient(135deg, #d5e3db 0%, #e9eeea 45%, #eee5d8 100%
   --color-surface-soft: #22332e;
   color-scheme: dark;
 }
-.dark body, .dark { scrollbar-color: rgb(228 236 232 / .22) transparent; }
 .dark body { background: linear-gradient(135deg, #121c19 0%, #182421 45%, #1a2320 100%) fixed; color: var(--color-ink); }
 /* teks muted lebih terbaca saat mode gelap */
 .dark .text-ink\/45 { color: rgb(241 246 244 / .72) !important; }
@@ -109,6 +109,21 @@ html.theme-fade, html.theme-fade * { transition: background-color .35s ease, col
   body:has(textarea:focus) .bottom-nav { display: none; }
 }
 
+/* ===== Sidebar tanpa scroll: tinggi menu menyesuaikan tinggi layar ===== */
+.side-nav { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 2px; }
+.side-link { flex: 0 1 34px; min-height: 0; font-size: clamp(11.5px, 1.75dvh, 12.5px); }
+.side-title { flex: none; margin: clamp(4px, 1.6dvh, 14px) 0 2px; font-size: 11px; line-height: 1.3; }
+/* Layar pendek: judul grup jadi garis pemisah */
+@media (max-height: 660px) {
+  .side-title { height: 1px; margin: 3px .75rem; overflow: hidden; font-size: 0; background: var(--color-line); }
+}
+/* Layar sangat pendek: menu jadi kisi ikon */
+@media (max-height: 500px) {
+  .side-nav { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: minmax(0, 34px); align-content: start; }
+  .side-link { justify-content: center; padding-inline: 0; }
+  .side-label, .side-title { display: none; }
+}
+
 /* ===== Dropdown ===== */
 select:not([multiple]) {
   appearance: none; cursor: pointer; min-height: 2.6rem; padding-right: 2.4rem !important;
@@ -120,7 +135,7 @@ select:hover:not(:disabled) { border-color: var(--color-teal); }
 /* Browser baru (Chrome/Edge): daftar pilihan ikut didesain dan beranimasi. Browser lain memakai daftar bawaan HP. */
 @supports (appearance: base-select) {
   select:not([multiple]), select:not([multiple])::picker(select) { appearance: base-select; }
-  select:not([multiple]) { background-image: none; padding-right: .8rem !important; align-items: center; justify-content: space-between; gap: .5rem; }
+  select:not([multiple]) { display: inline-flex; background-image: none; padding-right: .8rem !important; align-items: center; justify-content: space-between; gap: .5rem; }
   select::picker-icon { content: "▾"; font-size: 1.05rem; color: var(--color-teal); transition: rotate .25s ease; }
   select:open::picker-icon { rotate: 180deg; }
   select::picker(select) {

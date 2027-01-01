@@ -467,16 +467,6 @@ async def delete_schedule(item_id: UUID, request: Request, caller: Caller, heade
     return {"ok": True}
 
 
-@router.post("/schedules/{item_id}/run")
-async def mark_schedule_run(item_id: UUID, request: Request, caller: Caller, headers: Headers):
-    manager(caller)
-    rows = await rest(request, {**headers, "Prefer": "return=representation"}, "PATCH", "schedules",
-                      params={"id": f"eq.{item_id}"}, json={"last_run_at": datetime.now(timezone.utc).isoformat()})
-    if not rows:
-        raise HTTPException(404, "Jadwal tidak ditemukan.")
-    return rows[0]
-
-
 class DashboardAttention(BaseModel):
     model_config = ConfigDict(extra="ignore")
     sku: str
