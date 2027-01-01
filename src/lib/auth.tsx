@@ -15,6 +15,7 @@ const roles = new Map<string, Role>([["owner", "Owner"], ["admin", "Admin"], ["s
 
 function loginError(error: { code?: string; message: string; status?: number }) {
   if (/invalid api key|invalid_api_key/i.test(error.message + " " + error.code)) return "Konfigurasi koneksi Supabase tidak valid. Periksa kecocokan URL dan key.";
+  if (error.code === "user_banned" || /banned/i.test(error.message)) return "Akun ini sudah di-banned. Hubungi Admin.";
   if (error.code === "email_not_confirmed") return "Email belum dikonfirmasi.";
   if (error.code === "invalid_credentials" || /invalid login credentials/i.test(error.message)) return "Email atau password salah.";
   if (error.status === 429) return "Terlalu banyak percobaan. Coba lagi nanti.";

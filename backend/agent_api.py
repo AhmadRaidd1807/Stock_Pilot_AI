@@ -261,8 +261,19 @@ async def conversation_runs(request, caller, headers, conversation_id) -> list[R
         "select": RUN_COLUMNS, "user_id": f"eq.{caller.id}", "order": "created_at.desc,id.desc",
         "limit": HISTORY_LIMIT})
     runs = [public_run(row) for row in rows if str(row.get("user_id")) == str(caller.id)]
-    return [run for run in reversed(runs) if run.conversation_id == conversation_id
-            and (not run.result or run.result.actor_role == caller.role)]
+    turns = [run for run in reversed(runs) if run.conversation_id == conversation_id
+             and (not run.result or run.result.actor_role == caller.role)]
+    metadata = await optional_run_metadata(request, headers, caller.id, [run.id for run in turns])
+    for run in turns:
+        item = metadata.get(str(run.id), {})
+        run.title = item.get("title")
+    return [run for run in turns if metadata.get(str(run.id), {}).get("archived_at") is None]
+
+
+async def set_metadata(request, headers, user_id, run_ids, **values):
+    await database(request, {**headers, "Prefer": "resolution=merge-duplicates,return=minimal"}, "POST",
+                   "agent_run_metadata", params={"on_conflict": "run_id"},
+                   json=[{"run_id": str(run_id), "user_id": str(user_id), **values} for run_id in run_ids])
 
 
 def chat_history(turns: list[Run]) -> list[dict]:
@@ -298,9 +309,19 @@ async def start(request: Request, caller: Caller, headers: Headers, body: agent.
     if prior:
         previous = prior.result.context
         supplier_order = [row.supplier_id for row in prior.result.suppliers if row.supplier_id]
+    replaced = []
+    if body.replace_run_id:
+        ids = [run.id for run in turns]
+        if body.replace_run_id not in ids:
+            raise HTTPException(409, "Pesan yang diedit sudah berubah. Muat ulang percakapan.")
+        index = ids.index(body.replace_run_id)
+        turns, replaced = turns[:index], turns[index:]
+        if prior and prior.id in ids[index:]:
+            prior = None
+            previous, supplier_order = None, []
     mode = (agent.provider_mode() if body.use_provider else None) or "simulasi"
     now = datetime.now(timezone.utc)
-    run_id = uuid4()
+    run_id = (body.request_id if body.persist else None) or uuid4()
     run = Run(id=run_id,instruction=body.instruction,mode=mode,status="running",created_at=now,
               conversation_id=conversation or run_id)
     if body.persist:
@@ -332,6 +353,16 @@ async def start(request: Request, caller: Caller, headers: Headers, body: agent.
                              "steps":stored,"finished_at":run.finished_at.isoformat()})
         if updated != [{"id":str(run.id)}]:
             raise HTTPException(502,"Hasil akhir agen tidak dapat disimpan.")
+        if replaced and run.status == "completed":
+            # Skip when the user pressed stop while this answer was still being built.
+            mine = await optional_run_metadata(request, headers, caller.id, [run.id])
+            if mine.get(str(run.id), {}).get("archived_at") is None:
+                title = next((old.title for old in replaced if old.title), None)
+                if title:
+                    await set_metadata(request, headers, caller.id, [run.id], title=title)
+                    run.title = title
+                await set_metadata(request, headers, caller.id, [old.id for old in replaced],
+                                   archived_at=datetime.now(timezone.utc).isoformat())
     return run
 
 

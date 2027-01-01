@@ -1,6 +1,7 @@
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import Scanner from "../components/Scanner";
 import StockCount from "../components/StockCount";
+import { Receipt, ReceiptData, SalesCart, VoidSale } from "../components/SalesCart";
 import ProductLabel from "../components/ProductLabel";
 import ProductPhotoPreview from "../components/ProductPhotoPreview";
 import { rupiah } from "../lib/format";
@@ -86,6 +87,11 @@ export default function Operations({module}:{module:Module}){
  useEffect(()=>{generation.current++;scanController.current?.abort();return ()=>{generation.current++;scanController.current?.abort();};},[user?.id,user?.role,module]);
  const [unknownCode,setUnknownCode]=useState("");
  const [counting,setCounting]=useState(false);
+ const [cart,setCart]=useState(false),[receipt,setReceipt]=useState<ReceiptData|null>(null),[voiding,setVoiding]=useState<Row|null>(null);
+ async function openReceipt(r:Row){message("");
+  try{const data=await accountRequest<{receipt_id:string;lines:{qty:number;unit_price:string;sold_on:string;products:{name:string}}[]}>("/sales/"+r.id+"/receipt");
+   setReceipt({id:data.receipt_id,date:data.lines[0].sold_on,lines:data.lines.map(l=>({name:l.products.name,qty:l.qty,price:Number(l.unit_price)}))});
+  }catch(e){message(e instanceof Error?e.message:"Struk tidak dapat dimuat.");}}
  const [scanner,setScanner]=useState(false); const [scanBusy,setScanBusy]=useState(false);
  const [fefo,setFefo]=useState<Row[]>([]);
  const [names,setNames]=useState<Record<string,string>>({});
@@ -156,7 +162,7 @@ export default function Operations({module}:{module:Module}){
  setForm(null);show(null);message(note);refresh(n=>n+1)}catch(e){message(e instanceof Error?e.message:"Gagal menyimpan.")}finally{save(false)}}
  return <div className="space-y-4">
  <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-extrabold">{cfg.title}</h1>
-  <div className="flex items-center gap-2">{module==="products"&&<button className={ghost} onClick={()=>setCounting(true)}>Stock opname</button>}{module==="products"&&<button className={ghost} disabled={scanBusy} onClick={()=>setScanner(true)}>Pindai kode</button>}<ReloadButton onClick={()=>refresh(n=>n+1)} label={`Muat ulang ${cfg.title.toLowerCase()}`} />{(manager||tx)&&<button className={primary} onClick={()=>open()}><Icon name="add"/>Tambah</button>}</div></div>
+  <div className="flex items-center gap-2">{module==="products"&&<button className={ghost} onClick={()=>setCounting(true)}>Stock opname</button>}{module==="products"&&<button className={ghost} disabled={scanBusy} onClick={()=>setScanner(true)}>Pindai kode</button>}<ReloadButton onClick={()=>refresh(n=>n+1)} label={`Muat ulang ${cfg.title.toLowerCase()}`} />{(manager||tx)&&<button className={primary} onClick={()=>module==="sales"?setCart(true):open()}><Icon name="add"/>Tambah</button>}</div></div>
  <Card className="toolbar flex flex-wrap items-center gap-3 py-3"><input className={ctl} aria-label="Cari" placeholder="Cari…" value={query.q??""} onChange={e=>filter("q",e.target.value)}/>
  {module==="products"&&<><input className={ctl} placeholder="Kategori" aria-label="Kategori" onChange={e=>filter("category",e.target.value)}/><select className={ctl} aria-label="Kondisi stok" onChange={e=>filter("stock_status",e.target.value)}>{["","aman","rendah","habis"].map(i=><option key={i} value={i}>{words[i]??"Semua kondisi"}</option>)}</select><Picker source="suppliers" value={query.supplier_id??""} onChange={v=>filter("supplier_id",v)}/></>}
  {module==="suppliers"&&<input type="number" min="0" className={ctl} placeholder="Maks. lead time" aria-label="Maksimum lead time" onChange={e=>filter("max_lead_days",e.target.value)}/>}
@@ -167,6 +173,9 @@ export default function Operations({module}:{module:Module}){
  {unknownCode && !form && module==="products" && manager && <button className={soft} onClick={()=>{const code=unknownCode;setUnknownCode("");open();setForm(current=>current?{...current,qr_code:code}:null)}}>Buat preview produk dengan kode ini</button>}
  {msg&&!form&&<p role="status" className="reveal rounded-xl bg-signal/20 px-4 py-3 text-sm">{msg}</p>}
  {counting&&<StockCount onClose={()=>setCounting(false)}/>}
+ {cart&&<SalesCart onClose={()=>setCart(false)} onSaved={data=>{setCart(false);setReceipt(data);message("Penjualan tersimpan.");refresh(n=>n+1)}}/>}
+ {receipt&&<Receipt data={receipt} onClose={()=>setReceipt(null)}/>}
+ {voiding&&<VoidSale id={voiding.id} qty={Number(voiding.qty)} onClose={()=>setVoiding(null)} onDone={()=>{setVoiding(null);message("Penjualan dibatalkan. Stok sudah dikembalikan.");refresh(n=>n+1)}}/>}
  {scanner&&<Scanner onClose={()=>setScanner(false)} onScan={code=>void scan(code)}/>}
  {form&&<Modal title={(id?"Edit ":"Tambah ")+cfg.title.toLowerCase()} onClose={()=>{if(!busy){generation.current++;scanController.current?.abort();setForm(null);message("")}}}>{msg&&<p role="alert" className="mb-3 rounded-xl bg-signal/20 px-4 py-3 text-sm">{msg}</p>}<form onSubmit={submit} className="grid gap-4 md:grid-cols-2">{cfg.fields.filter(k=>!(id&&module==="batches"&&k==="product_id")).map(k=><div key={k}><label className="block text-sm font-semibold"><span className="mb-1 block">{labels[k]}</span>
  {k.endsWith("_id")?<Picker source={k==="product_id"?"products":k==="batch_id"?"batches":"suppliers"} value={form[k]} product={k==="batch_id"?form.product_id:undefined} onChange={(v,r)=>{set(k,v);if(k==="product_id"){generation.current++;scanController.current?.abort();if(tx)set("batch_id","");setBalance(Number(r?.stock??0))}}}/>:
@@ -186,6 +195,6 @@ export default function Operations({module}:{module:Module}){
  {module==="products"&&<ProductLabel id={detail.id} name={String(detail.name??"")} sku={String(detail.sku??"")} code={String(detail.qr_code||detail.sku||"")} />}
  {module==="products"&&<a className={soft+" mt-4"} href={"/?analitik="+encodeURIComponent(detail.id)}>Lihat analitik produk</a>}
  {module==="suppliers"&&<a className={soft+" mt-4"} href={"/persediaan?supplier_id="+detail.id}>Lihat produk supplier</a>}</Modal>}
- <Card>{loading?<Skeleton variant="table" />:error?<p role="alert" className="text-alert">{error}</p>:!rows.length?<p className="py-8 text-center text-ink/50">Belum ada data yang cocok.</p>:<div className="reveal overflow-auto"><table className="stack w-full whitespace-nowrap text-left text-sm"><thead className="text-xs uppercase text-ink/45"><tr>{columns.map(k=><th key={k} className="px-3 pb-3">{labels[k]}</th>)}<th className="px-3 pb-3 text-right">Aksi</th></tr></thead><tbody>{rows.slice(0,20).map(r=><tr className="border-t border-ink/10 transition-colors hover:bg-surface/80 dark:hover:bg-white/5" key={r.id}>{columns.map(k=><td key={k} data-label={labels[k]} className="px-3 py-2.5">{show_(k,priced(r)[k])}</td>)}<td data-label="Aksi" className="px-3 py-2.5"><div className="flex flex-wrap justify-end gap-2"><button className={ghost} onClick={()=>show(r)}><Icon name="view"/>Lihat</button>{manager&&!tx&&<button className={soft} onClick={()=>{show(null);open(priced(r))}}><Icon name="edit"/>Edit</button>}</div></td></tr>)}</tbody></table></div>}
+ <Card>{loading?<Skeleton variant="table" />:error?<p role="alert" className="text-alert">{error}</p>:!rows.length?<p className="py-8 text-center text-ink/50">Belum ada data yang cocok.</p>:<div className="reveal overflow-auto"><table className="stack w-full whitespace-nowrap text-left text-sm"><thead className="text-xs uppercase text-ink/45"><tr>{columns.map(k=><th key={k} className="px-3 pb-3">{labels[k]}</th>)}<th className="px-3 pb-3 text-right">Aksi</th></tr></thead><tbody>{rows.slice(0,20).map(r=><tr className="border-t border-ink/10 transition-colors hover:bg-surface/80 dark:hover:bg-white/5" key={r.id}>{columns.map(k=><td key={k} data-label={labels[k]} className="px-3 py-2.5">{show_(k,priced(r)[k])}</td>)}<td data-label="Aksi" className="px-3 py-2.5"><div className="flex flex-wrap justify-end gap-2"><button className={ghost} onClick={()=>show(r)}><Icon name="view"/>Lihat</button>{manager&&!tx&&<button className={soft} onClick={()=>{show(null);open(priced(r))}}><Icon name="edit"/>Edit</button>}{module==="sales"&&manager&&<><button className={soft} onClick={()=>void openReceipt(r)}>Struk</button><button className={ghost+" text-alert"} onClick={()=>setVoiding(r)}>Batal</button></>}</div></td></tr>)}</tbody></table></div>}
  <div className="mt-4 flex items-center justify-end gap-3 text-sm"><button className={ghost} disabled={!page||loading} onClick={()=>setPage(page-1)}><Icon name="prev"/>Sebelumnya</button><span className="font-semibold">{page+1}</span><button className={ghost} disabled={loading||!!error||rows.length<=20} onClick={()=>setPage(page+1)}>Berikutnya<Icon name="next"/></button></div></Card></div>
 }

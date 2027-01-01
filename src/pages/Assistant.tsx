@@ -4,6 +4,7 @@ import { ButtonSpinner, confirmDialog } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 import { supabase } from "../lib/supabase";
+import { newId } from "../lib/id";
 
 interface History { draft_enabled: boolean; runs: Run[] }
 interface Conversation { id: string; title: string; updated: string; turns: Run[] }
@@ -36,7 +37,7 @@ function group(runs: Run[]): Conversation[] {
     .forEach(run => map.set(conversationOf(run), [...(map.get(conversationOf(run)) ?? []), run]));
   return [...map].map(([id, turns]) => ({
     id, turns, updated: turns[turns.length - 1].created_at,
-    title: turns.find(run => run.id === id)?.title || turns[0].instruction,
+    title: turns.find(run => run.title && run.title !== run.instruction)?.title || turns[0].instruction,
   })).sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
 }
 
@@ -63,6 +64,39 @@ function CopyButton({ text }: { text: string }) {
     window.setTimeout(() => setCopied(false), 1500);
   }
   return <button type="button" onClick={() => void copy()} className="rounded-lg px-2 py-1 text-[11px] font-semibold text-ink/55 hover:bg-teal/10 hover:text-teal">{copied ? "✓ Tersalin" : "⧉ Salin"}</button>;
+}
+
+function UserMessage({ text, disabled, onResend }: { text: string; disabled: boolean; onResend: (text: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (draft !== null) {
+    return <form onSubmit={event => { event.preventDefault(); const value = draft.trim(); if (!value || disabled) return; setDraft(null); onResend(value); }}
+      className="ml-auto w-full max-w-[85%] space-y-2 rounded-2xl border border-teal/50 bg-surface p-2">
+      <textarea autoFocus rows={2} maxLength={1000} value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Escape") setDraft(null); }}
+        aria-label="Edit pesan" className="w-full resize-none bg-transparent px-2 py-1 text-sm leading-6 outline-none [field-sizing:content]" />
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={() => setDraft(null)} className="min-h-9 rounded-lg px-3 text-xs font-semibold text-ink/60">Batal</button>
+        <button disabled={disabled || !draft.trim()} className="min-h-9 rounded-lg bg-teal px-3 text-xs font-semibold text-white disabled:opacity-50">Kirim ulang</button>
+      </div>
+    </form>;
+  }
+  return <div className="space-y-1">
+    <Bubble text={text} />
+    <div className="flex justify-end gap-1">
+      <button type="button" disabled={disabled} onClick={() => setDraft(text)} className="rounded-lg px-2 py-1 text-[11px] font-semibold text-ink/55 hover:bg-teal/10 hover:text-teal disabled:opacity-50">✎ Edit</button>
+      <CopyButton text={text} />
+    </div>
+  </div>;
+}
+
+// Saran lanjutan mengikuti topik jawaban terakhir.
+function followUps(run: Run): string[] {
+  switch (run.result?.intent) {
+    case "revenue": case "sales": return ["Penjualan hari ini", "Penjualan minggu ini", "Stok apa yang menipis?"];
+    case "expiry": return ["Stok apa yang menipis?", "Ringkas penjualan 30 hari terakhir."];
+    case "planning": return ["Barang mana yang harus dibeli duluan?", "Ada batch yang mau kedaluwarsa?"];
+    case "chat": return ["Stok apa yang menipis?", "Penjualan hari ini"];
+    default: return ["Barang mana yang harus dibeli duluan?", "Buat rencana pengadaan maksimal Rp500.000.", "Ada batch yang mau kedaluwarsa?"];
+  }
 }
 
 export default function Assistant() {
@@ -93,6 +127,8 @@ function AgentWorkspace({ userId }: { userId: string }) {
   const [editing, setEditing] = useState("");
   const [editTitle, setEditTitle] = useState("");
   const active = useRef<AbortController | null>(null);
+  const requestId = useRef("");
+  const [replacing, setReplacing] = useState("");
   const historyVersion = useRef(0);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -201,19 +237,46 @@ function AgentWorkspace({ userId }: { userId: string }) {
     setSelected(id); setSidebarOpen(false); setMenu(""); setError("");
   }
 
-  async function send(instruction: string, items?: Items, source?: Run) {
+  // Menghentikan jawaban: putus permintaan lalu arsipkan tugasnya agar tidak muncul lagi.
+  function stop() {
+    const id = requestId.current;
+    if (!id) return;
+    const typed = pending;
+    requestId.current = "";
+    active.current?.abort();
+    active.current = null;
+    setPending(""); setBusy(""); setReplacing("");
+    if (!textRef.current) setText(typed);
+    const archive = () => accountRequest("/agent/runs/" + id, { method: "DELETE" });
+    void archive().catch(() => new Promise(done => window.setTimeout(done, 1500)).then(archive))
+      .catch(() => setError("Jawaban dihentikan, tetapi mungkin masih tersimpan di riwayat.")).finally(() => setReload(n => n + 1));
+  }
+
+  async function send(instruction: string, items?: Items, source?: Run, keepInput = false, replace = "") {
     if (active.current || answering || loading || !instruction) return;
-    setPending(instruction); setText("");
+    const runId = newId();
+    requestId.current = runId;
+    setReplacing(replace);
+    setPending(instruction);
+    // Kirim ulang dan tombol saran tidak menghapus ketikan yang belum terkirim.
+    if (!keepInput) setText("");
     const ok = await perform("Sedang menjawab", async signal => {
       const result = await accountRequest<Run>("/agent/runs", {
         method: "POST", signal, body: JSON.stringify({
           instruction,
+          request_id: runId,
+          ...(replace ? { replace_run_id: replace } : {}),
           ...(selected ? { conversation_id: selected } : {}),
           ...(items?.length ? { items, ...(source?.result?.budget ? { budget: source.result.budget } : {}) } : {}),
         }),
       }, 75000);
       if (signal.aborted) return;
-      saveRun({ ...result, title: null });
+      if (replace && result.status === "completed") {
+        const old = runs.find(run => run.id === replace);
+        setRuns(items => items.filter(run => !old || conversationOf(run) !== conversationOf(old)
+          || Date.parse(run.created_at) < Date.parse(old.created_at)));
+      }
+      saveRun({ ...result, title: result.title ?? null });
       const id = conversationOf(result);
       if (id !== selectedRef.current) {
         // Ketikan berikutnya ikut pindah ke percakapan yang baru terbentuk.
@@ -223,8 +286,10 @@ function AgentWorkspace({ userId }: { userId: string }) {
         setSelected(id);
       }
     });
-    setPending("");
-    if (!ok && !items) setText(instruction);
+    if (requestId.current !== runId) return; // sudah dihentikan pengguna
+    requestId.current = "";
+    setPending(""); setReplacing("");
+    if (!ok && !items && !textRef.current) setText(instruction);
   }
 
   async function confirmDraft(run: Run, supplier: string) {
@@ -258,10 +323,10 @@ function AgentWorkspace({ userId }: { userId: string }) {
     if (!title) return;
     await perform("Menyimpan nama percakapan", async () => {
       if (!supabase) throw new Error("Koneksi Supabase belum tersedia.");
-      const { error } = await supabase.from("agent_run_metadata").upsert({ run_id: item.id, title }, { onConflict: "run_id" });
+      const { error } = await supabase.from("agent_run_metadata").upsert({ run_id: item.turns[0].id, title }, { onConflict: "run_id" });
       if (error) throw new Error("Nama riwayat gagal disimpan.");
       historyVersion.current++;
-      setRuns(items => items.map(row => row.id === item.id ? { ...row, title } : row));
+      setRuns(items => items.map(row => conversationOf(row) === item.id ? { ...row, title } : row));
       setEditing(""); setMenu("");
     });
   }
@@ -333,8 +398,9 @@ function AgentWorkspace({ userId }: { userId: string }) {
             <span aria-hidden="true" className="mb-1 block text-xl">{item.icon}</span>{item.label}
           </button>)}</div>
         </div> : <div className="mx-auto max-w-3xl space-y-5">
-          {current?.turns.map(run => <div key={run.id} className="space-y-3">
-            <Bubble text={run.instruction} />
+          {(replacing && current ? current.turns.slice(0, current.turns.findIndex(run => run.id === replacing)) : current?.turns)?.filter(run => !pending || !inProgress(run)).map(run => <div key={run.id} className="space-y-3">
+            <UserMessage text={run.instruction} disabled={!!busy || answering || loading}
+              onResend={value => void send(value, undefined, undefined, true, run.id)} />
             <div className="flex items-start gap-2 sm:gap-3">
               <Avatar />
               <div className="min-w-0 flex-1 space-y-2">
@@ -343,6 +409,10 @@ function AgentWorkspace({ userId }: { userId: string }) {
                 <AssistantAnswer run={run} busy={!!busy} draftEnabled={draftEnabled} onConfirm={confirmDraft} onInvalid={setError}
                   onPreview={(source, items) => void send("Siapkan preview dari jumlah yang saya pilih.", items, source)} />
                 <div className="flex items-center gap-2"><p className="text-[11px] text-ink/45">{time(run.created_at)}</p>{run.answer && <CopyButton text={run.answer} />}</div>
+                {run.id === current?.turns[current.turns.length - 1].id && !inProgress(run) && !pending && <div className="flex flex-wrap gap-2">
+                  {followUps(run).map(prompt => <button type="button" key={prompt} disabled={!!busy} onClick={() => void send(prompt, undefined, undefined, true)}
+                    className="rounded-full border border-teal/40 bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal/10 disabled:opacity-50">{prompt}</button>)}
+                </div>}
               </div>
             </div>
           </div>)}
@@ -366,9 +436,10 @@ function AgentWorkspace({ userId }: { userId: string }) {
           <textarea rows={1} maxLength={1000} value={text} onChange={e => setText(e.target.value)} onKeyDown={submitOnEnter} aria-label="Pesan untuk Stokie" placeholder="Tulis pesan ke Stokie…"
             className="max-h-32 min-h-10 min-w-0 flex-1 resize-none bg-transparent px-3 py-2 text-sm leading-6 outline-none [field-sizing:content] placeholder:text-ink/45" />
           {/* Fokus tetap di kolom tulis, agar tombol tidak bergeser saat navigasi bawah muncul lagi. */}
-          <button type="submit" onMouseDown={e => e.preventDefault()} disabled={!!busy || answering || loading || !text.trim()} aria-label="Kirim pesan" className="grid size-10 shrink-0 place-items-center rounded-full bg-teal text-white disabled:opacity-40">
+          {pending ? <button type="button" onClick={stop} aria-label="Hentikan jawaban" className="grid size-10 shrink-0 place-items-center rounded-full bg-alert text-white"><span className="size-3.5 rounded-sm bg-current" /></button>
+          : <button type="submit" onMouseDown={e => e.preventDefault()} disabled={!!busy || answering || loading || !text.trim()} aria-label="Kirim pesan" className="grid size-10 shrink-0 place-items-center rounded-full bg-teal text-white disabled:opacity-40">
             {busy ? <ButtonSpinner /> : <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>}
-          </button>
+          </button>}
         </form>
         <p className="mt-1 hidden text-center text-[11px] text-ink/45 md:block">Enter untuk kirim · Shift + Enter baris baru · Draft hanya disimpan setelah Anda konfirmasi</p>
       </footer>

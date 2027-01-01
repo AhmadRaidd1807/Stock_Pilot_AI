@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Card, CardTitle, ReloadButton, Skeleton, ButtonSpinner } from "../components/ui";
+import { Card, CardTitle, ReloadButton, Skeleton, ButtonSpinner, confirmDialog } from "../components/ui";
 import { Account, accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 
@@ -17,6 +17,27 @@ export default function Accounts() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [adding, setAdding] = useState(false);
+  const [inactive, setInactive] = useState<string[] | null>(null);
+  const [statusMessage, setStatusMessage] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    accountRequest<string[]>("/users/inactive", { signal: controller.signal })
+      .then(ids => { if (!controller.signal.aborted) setInactive(ids); })
+      .catch(() => { if (!controller.signal.aborted) { setInactive(null); setStatusMessage("Status akun belum tersedia. Pastikan migrasi 021 sudah dijalankan."); } });
+    return () => controller.abort();
+  }, [revision, user?.id]);
+
+  async function setActive(id: string, name: string, active: boolean) {
+    if (!await confirmDialog(active ? `Aktifkan lagi akun ${name}?` : `Nonaktifkan akun ${name}? Dia tidak bisa masuk sampai diaktifkan lagi.`)) return;
+    setSaving(true);
+    setStatusMessage("");
+    try {
+      await accountRequest("/users/" + id + "/status", { method: "POST", body: JSON.stringify({ active }) });
+      setStatusMessage(active ? `Akun ${name} sudah aktif lagi.` : `Akun ${name} sudah dinonaktifkan.`);
+      setRevision(n => n + 1);
+    } catch (e) { setStatusMessage(e instanceof Error ? e.message : "Status akun gagal diubah."); }
+    finally { setSaving(false); }
+  }
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -67,11 +88,15 @@ export default function Accounts() {
     </Card>}
     <Card>
       <CardTitle title="Pengguna toko" right={<ReloadButton onClick={() => setRevision(n => n + 1)} />} />
+      {statusMessage && <p role="status" className="mb-2 text-sm">{statusMessage}</p>}
       {loading ? <Skeleton variant="table" /> : error ? <p role="alert">{error}</p> : <>
-        <table className="stack w-full text-left text-sm"><thead><tr><th>Nama</th><th>Peran</th><th>Terdaftar</th>{user?.role === "Admin" && <th>Audit</th>}</tr></thead>
+        <table className="stack w-full text-left text-sm"><thead><tr><th>Nama</th><th>Peran</th><th>Terdaftar</th><th>Status</th>{user?.role === "Admin" && <><th>Akses</th><th>Audit</th></>}</tr></thead>
           <tbody>{rows.slice(0, pageSize).map(row => <tr key={row.id} className="border-t border-line">
             <td data-label="Nama" className="py-2">{row.full_name || "Tanpa nama"}</td><td data-label="Peran" className="capitalize">{row.role}</td>
             <td data-label="Terdaftar">{new Date(row.created_at).toLocaleDateString("id-ID")}</td>
+            <td data-label="Status">{inactive === null ? "—" : inactive.includes(row.id) ? <span className="font-semibold text-alert">Nonaktif</span> : "Aktif"}</td>
+            {user?.role === "Admin" && <td data-label="Akses">{row.role === "staf" && inactive !== null && <button className={button} disabled={saving}
+              onClick={() => void setActive(row.id, row.full_name || "tanpa nama", inactive.includes(row.id))}>{inactive.includes(row.id) ? "Aktifkan" : "Nonaktifkan"}</button>}</td>}
             {user?.role === "Admin" && <td data-label="Audit">{row.role === "staf" && <button className={button} disabled={saving}
               onClick={() => reconcile(row.id)}>Periksa audit</button>}</td>}
           </tr>)}</tbody></table>

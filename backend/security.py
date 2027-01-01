@@ -1,4 +1,5 @@
 import os
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -37,7 +38,11 @@ async def current_profile(request: Request, headers: Headers) -> Profile:
     identity = await client.get("/auth/v1/user", headers=headers)
     if identity.status_code in (401, 403):
         raise HTTPException(401, "Sesi tidak valid.")
-    uid = UUID(checked(identity)["id"])
+    account = checked(identity)
+    banned = account.get("banned_until")
+    if banned and datetime.fromisoformat(banned.replace("Z", "+00:00")) > datetime.now(timezone.utc):
+        raise HTTPException(403, "Akun ini sudah dinonaktifkan.")
+    uid = UUID(account["id"])
     profiles = checked(await client.get("/rest/v1/profiles", headers=headers,
                                         params={"select": PROFILE_FIELDS, "id": f"eq.{uid}"}))
     if len(profiles) != 1 or profiles[0]["role"] not in ("owner", "admin", "staf"):
@@ -46,5 +51,3 @@ async def current_profile(request: Request, headers: Headers) -> Profile:
 
 
 Caller = Annotated[Profile, Depends(current_profile)]
-
-

@@ -178,6 +178,36 @@ async def create_staff(request: Request, caller: Caller, body: StaffAccount):
     return {"id": uid, "audit": "recorded"}
 
 
+class StaffStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    active: bool = Field(strict=True)
+
+
+@app.get("/api/v1/users/inactive")
+async def inactive_users(request: Request, caller: Caller, headers: Headers) -> list[UUID]:
+    if caller.role not in ("admin", "owner"):
+        raise HTTPException(403, "Daftar akun hanya untuk Admin dan Owner.")
+    return database_result(await request.app.state.client.post("/rest/v1/rpc/inactive_staff_ids", headers=headers, json={}))
+
+
+@app.post("/api/v1/users/{staff_id}/status")
+async def set_staff_status(staff_id: UUID, request: Request, caller: Caller, headers: Headers, body: StaffStatus):
+    service = admin_headers(caller)
+    client = request.app.state.client
+    target = checked(await client.get("/rest/v1/profiles", headers=headers,
+                                      params={"select": "id,role", "id": f"eq.{staff_id}"}))
+    # Only staff: an admin must not be able to lock out the owner or another admin.
+    if len(target) != 1 or target[0]["role"] != "staf":
+        raise HTTPException(403, "Hanya akun staf yang bisa dinonaktifkan atau diaktifkan.")
+    # Fail before changing anything when migration 021 has not been applied.
+    database_result(await client.post("/rest/v1/rpc/inactive_staff_ids", headers=headers, json={}))
+    checked(await client.put(f"/auth/v1/admin/users/{staff_id}", headers=service,
+                             json={"ban_duration": "none" if body.active else "876000h"}))
+    recorded = await client.post("/rest/v1/rpc/record_staff_status", headers=service,
+                                 json={"p_actor": str(caller.id), "p_staff": str(staff_id), "p_active": body.active})
+    return {"id": staff_id, "active": body.active, "audit": "recorded" if recorded.is_success else "pending"}
+
+
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["approve", "reject"]

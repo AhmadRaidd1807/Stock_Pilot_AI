@@ -1,10 +1,52 @@
-import { useEffect, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { Card, CardTitle, ButtonSpinner } from "../components/ui";
 import ThemeToggle from "../components/ThemeToggle";
 import { supportsPasskeys, supabase } from "../lib/supabase";
 import { biometricMethods as methods } from "../lib/device";
 
 type Passkey = { id: string; friendly_name?: string; created_at: string };
+
+function ChangePassword() {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase || busy) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const current = String(data.get("current")), next = String(data.get("next"));
+    if (next !== String(data.get("repeat"))) { setMsg("Ulangan password baru tidak sama."); return; }
+    if (next === current) { setMsg("Password baru harus beda dari yang lama."); return; }
+    setBusy(true);
+    setMsg("");
+    try {
+      const email = (await supabase.auth.getUser()).data.user?.email;
+      if (!email) throw new Error("Sesi berakhir. Masuk kembali.");
+      // Password lama dicek dulu, supaya orang yang meminjam perangkat tidak bisa menggantinya.
+      if ((await supabase.auth.signInWithPassword({ email, password: current })).error) throw new Error("Password lama salah atau tidak bisa diperiksa.");
+      if ((await supabase.auth.updateUser({ password: next })).error) throw new Error("Password baru ditolak. Coba yang lebih kuat.");
+      form.reset();
+      setMsg("Password berhasil diganti.");
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "Password gagal diganti.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const field = "mt-1 block w-full rounded-lg border border-line bg-surface px-3 py-2";
+  return <Card className="mb-5">
+    <CardTitle title="Ganti password" hint="Minimal 12 karakter." />
+    <form onSubmit={submit} className="grid gap-3 text-sm sm:max-w-md">
+      <label>Password lama<input type="password" name="current" required autoComplete="current-password" className={field} /></label>
+      <label>Password baru<input type="password" name="next" required minLength={12} maxLength={72} autoComplete="new-password" className={field} /></label>
+      <label>Ulangi password baru<input type="password" name="repeat" required minLength={12} maxLength={72} autoComplete="new-password" className={field} /></label>
+      <button disabled={busy} className="rounded-lg bg-teal px-4 py-2 font-semibold text-white disabled:opacity-50">{busy ? <ButtonSpinner /> : "Simpan password"}</button>
+      {msg && <p role="status">{msg}</p>}
+    </form>
+  </Card>;
+}
 
 export default function Settings() {
   const [keys, setKeys] = useState<Passkey[]>([]);
@@ -54,6 +96,7 @@ export default function Settings() {
       <Card className="mb-5">
         <CardTitle title="Tampilan" hint="Pilih mode terang atau gelap." right={<ThemeToggle />} />
       </Card>
+      <ChangePassword />
       <Card>
         <CardTitle title="Face ID & biometrik" hint="Masuk pakai wajah, sidik jari, atau PIN perangkat." />
         {keys.map((k) => (

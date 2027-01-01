@@ -351,6 +351,66 @@ async def sell(body: Sale, request: Request, caller: Caller, headers: Headers):
         "p_kind": "sale", "p_qty": body.qty, "p_price": str(body.unit_price), "p_date": body.sold_on.isoformat()})
 
 
+class CartLine(Input):
+    id: UUID
+    product_id: UUID
+    batch_id: UUID | None = None
+    qty: int = Field(gt=0, le=100000)
+    unit_price: Money
+
+
+class Cart(Input):
+    receipt_id: UUID
+    sold_on: date
+    items: list[CartLine] = Field(min_length=1, max_length=30)
+
+    @model_validator(mode="after")
+    def unique_lines(self):
+        if len({line.id for line in self.items}) != len(self.items):
+            raise ValueError("Baris keranjang duplikat")
+        return self
+
+
+class Void(Input):
+    reason: Text = Field(max_length=200)
+
+
+@router.post("/sales/cart", status_code=201)
+async def sell_cart(body: Cart, request: Request, caller: Caller, headers: Headers):
+    await rest(request, headers, "POST", "rpc/sale_cart", json={
+        "p_receipt": str(body.receipt_id), "p_date": body.sold_on.isoformat(),
+        "p_items": [line.model_dump(mode="json") for line in body.items]})
+    return {"receipt_id": str(body.receipt_id)}
+
+
+@router.post("/sales/{item_id}/void")
+async def void_sale(item_id: UUID, body: Void, request: Request, caller: Caller, headers: Headers):
+    manager(caller)
+    await rest(request, headers, "POST", "rpc/void_sale", json={"p_sale": str(item_id), "p_reason": body.reason})
+    return {"ok": True}
+
+
+@router.get("/sales/{item_id}/receipt")
+async def sale_receipt(item_id: UUID, request: Request, caller: Caller, headers: Headers):
+    """All remaining lines of the receipt that contains this sale. Prices are manager-only."""
+    manager(caller)
+    link = await rest(request, headers, "GET", "sale_receipt_lines",
+                      params={"sale_id": f"eq.{item_id}", "select": "receipt_id"})
+    ids, receipt = [str(item_id)], str(item_id)
+    if link:
+        receipt = str(UUID(str(link[0]["receipt_id"])))
+        lines = await rest(request, headers, "GET", "sale_receipt_lines",
+                           params={"receipt_id": f"eq.{receipt}", "select": "sale_id", "limit": 30})
+        ids = [str(UUID(str(row["sale_id"]))) for row in lines]
+    rows = await rest(request, headers, "GET", "sales", params={
+        "id": "in.(" + ",".join(ids) + ")", "select": SALES_FIELDS + ",products(name,sku)", "order": "id.asc"})
+    if not rows:
+        raise HTTPException(404, "Penjualan tidak ditemukan.")
+    for row in rows:
+        row.pop("unit_price", None)
+    return {"receipt_id": receipt, "lines": await attach_financials(request, headers, rows, "sales")}
+
+
 def history_routes(name, table, column):
     @router.get("/" + name, name="history_" + table)
     async def history(request: Request, caller: Caller, headers: Headers, product_id: UUID | None = None,
