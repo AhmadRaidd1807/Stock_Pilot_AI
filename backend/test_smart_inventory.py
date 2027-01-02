@@ -34,12 +34,8 @@ class SmartInventoryTest(unittest.TestCase):
         self.role="staf"
         with patch("backend.smart_inventory.read_bounded",reads):
             result=self.client.get("/api/v1/smart-inventory/alerts")
-        self.assertEqual(result.status_code,200)
-        body=result.json()
-        self.assertEqual((body["low_stock_products"],body["near_expiry_batches"],body["potential_batch_excess_products"]),(1,1,1))
-        self.assertIsNone(body["missing_retail_barcode_products"])
-        self.assertNotIn("outstanding_purchase_orders",body)
-        self.assertNotIn("buy_price",str(body))
+        self.assertEqual(result.status_code,403)
+        reads.assert_not_called()
 
     def test_extraction_auth_validation_and_provider(self):
         self.role="staf"

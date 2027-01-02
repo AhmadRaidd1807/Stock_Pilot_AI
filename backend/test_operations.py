@@ -56,7 +56,7 @@ class OperationsTest(unittest.TestCase):
             self.assertEqual(self.post(path,data).status_code,403)
             self.assertEqual(self.client.patch("/api/v1/"+path+"/"+UID,json={"name":"E"}).status_code,403)
             self.role = "admin"
-            self.assertEqual(self.client.delete("/api/v1/"+path+"/"+UID).status_code,405)
+            self.assertEqual(self.client.delete("/api/v1/"+path+"/"+UID).status_code,403 if path=="products" else 405)
         for field,value in [("stock",2),("min_stock",-1),("buy_price",-1)]:
             self.assertEqual(self.post("products",{"name":"test","sku":"s",field:value}).status_code,422)
         self.assertEqual(self.post("suppliers",{"name":"A","moq":0}).status_code,422)
@@ -73,7 +73,7 @@ class OperationsTest(unittest.TestCase):
         payload={"product_id":UID,"request_id":UID,"qty":1}
         self.role="staf"
         for kind in ["in","out"]:
-            self.assertEqual(self.post("stock-movements",{**payload,"type":kind}).status_code,200)
+            self.assertEqual(self.post("stock-movements",{**payload,"type":kind}).status_code,403)
         self.assertEqual(self.post("stock-movements",{**payload,"type":"adjustment","reason":"Opname"}).status_code,403)
         self.role="owner"
         self.assertEqual(self.post("stock-movements",{**payload,"type":"adjustment"}).status_code,422)
@@ -96,12 +96,28 @@ class OperationsTest(unittest.TestCase):
         self.client.get("/api/v1/products?limit=2&offset=3")
         self.assertNotIn("buy_price",self.calls[-1].url.params["select"])
         self.assertEqual(self.calls[-1].url.params["limit"],"2")
+        self.assertEqual(self.calls[-1].url.params["staff_id"], "eq."+UID)
+        self.assertEqual(self.client.get("/api/v1/sales").status_code,403)
+        self.role="admin"
         self.rows=[]
         self.assertEqual(self.client.get("/api/v1/sales").json(),[])
         self.assertEqual(self.client.get("/api/v1/dashboard/summary").status_code,200)
         self.assertEqual(self.calls[-1].url.path,"/rest/v1/rpc/inventory_summary")
         self.status=503
         self.assertEqual(self.client.get("/api/v1/dashboard/summary").status_code,503)
+    def test_staff_picker_and_scanner(self):
+        self.role = "staf"
+        self.assertEqual(self.client.get("/api/v1/suppliers").status_code,403)
+        self.assertEqual(self.client.get("/api/v1/products?product_id="+UID).status_code,200)
+        self.assertEqual(self.calls[-1].url.path, "/rest/v1/assigned_products")
+        for key in ("staff_id", "id"):
+            self.assertEqual(self.calls[-1].url.params[key], "eq."+UID)
+        self.rows = []
+        path = "/api/v1/product-identifiers/lookup?code=SKU"
+        self.assertEqual(self.client.get(path).status_code,404)
+        self.rows = [{"products":{"id": UID, "sku":"SKU", "buy_price":123}}]
+        self.assertEqual(self.client.get(path).json(), {"id":UID, "sku":"SKU"})
+
     def test_staff_product_read_filters_cost(self):
         self.role = "staf"
         self.rows = [{"id": UID, "stock": 7, "buy_price": "30.00"}]
@@ -121,14 +137,9 @@ class OperationsTest(unittest.TestCase):
             self.assertEqual(response.json()[0]["unit_price"], "50.00")
         self.role = "staf"
         response = self.client.get("/api/v1/sales")
-        self.assertNotIn("unit_price", response.json()[0])
-        self.assertNotIn("*", self.calls[-1].url.params["select"])
-        response = self.client.get("/api/v1/sales/" + UID)
-        self.assertNotIn("unit_price", response.json()[0] if isinstance(response.json(), list) else response.json())
-        self.assertNotIn("*", self.calls[-1].url.params["select"])
-        sale = {"product_id": UID, "request_id": UID, "qty": 1,
-                "unit_price": "2.30", "sold_on": "2026-12-24"}
-        self.assertEqual(self.post("sales", sale).status_code, 200)
+        self.assertEqual(response.status_code,403)
+        self.assertEqual(self.client.get("/api/v1/sales/"+UID).status_code,403)
+        self.assertEqual(self.post("sales",{}).status_code,403)
 
     def test_dependency_errors(self):
         routes = {"dashboard/summary": "rpc/inventory_summary", "products": "inventory_products_operational",

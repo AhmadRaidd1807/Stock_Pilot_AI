@@ -1,5 +1,4 @@
 import { confirmDialog } from "./ui";
-import { supabase } from "../lib/supabase";
 import { accountRequest } from "../lib/accounts";
 import { useEffect, useState } from "react";
 
@@ -37,13 +36,8 @@ export default function ProductPhotoPreview({onApply}:{onApply:(fields:{name:str
     if(!file || busy || !(await confirmDialog("Foto akan dikirim ke provider AI yang dikonfigurasi untuk dianalisis. Lanjutkan?")))return;
     setBusy(true);setError("");
     try{
-      const session=await supabase?.auth.getSession();if(!session?.data.session)throw new Error("Sesi berakhir.");
-      const base=import.meta.env.VITE_API_URL?.trim().replace(/\/$/,"");
-      const response=await fetch(base+"/smart-inventory/extract-product",{method:"POST",body:file,
-        signal:AbortSignal.timeout(30000),headers:{"Authorization":"Bearer "+session.data.session.access_token,
-        "Content-Type":file.type,"X-Image-Consent":"yes"}});
-      if(!response.ok)throw new Error(response.status===429?"Provider membatasi permintaan.":response.status===503?"Vision provider belum tersedia atau tidak mendukung gambar.":response.status===504?"Waktu analisis habis.":"Analisis foto gagal. Periksa gambar dan coba kembali.");
-      const result=await response.json() as Record<string,unknown>;setExtraction(result);
+      const result=await accountRequest<Record<string,unknown>>("/smart-inventory/extract-product",{method:"POST",body:file},30000);
+      setExtraction(result);
       setMatch("");
       if(typeof result.barcode==="string" && result.barcode){
         try{

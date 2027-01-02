@@ -13,15 +13,23 @@ Foundation Phase 1 untuk tim pada branch revan. Frontend React memakai Supabase 
 
 Saat deployment, gunakan HTTPS untuk frontend dan API. Tetapkan VITE_API_URL saat frontend dibangun dan FRONTEND_ORIGIN di backend. Vercel rewrite yang tersedia melayani SPA.
 
-## Akses
+## Keamanan dan deployment
 
-| Peran | Daftar akun | Buat akun staf | Persetujuan PO |
-|---|---|---|---|
-| Owner | Ya | Tidak | Ya, melalui RPC keputusan Owner |
-| Admin | Ya | Ya | Baca |
-| Staf | Tidak | Tidak | Tidak |
+Terapkan [migrasi 022](supabase/migrations/022_backend_security.sql) setelah skema sampai 021 tersedia. Uji dahulu di staging. Hook `pgrst.db_pre_request` membatasi seluruh Data API proyek Supabase, termasuk klien lain yang memakai token pengguna. Jika ada hook sebelumnya, gabungkan pemeriksaan sesuai konfigurasi proyek. Migrasi menghentikan instalasi jika mendeteksi hook pada role authenticator. Jangan menambahkan schema `stockpilot_private` ke daftar schema yang diekspos.
 
-GET /api/v1/users menerima limit dan offset. POST /api/v1/users menerima full_name, email, password (12â€“72 karakter). Akun dibuat terkonfirmasi oleh Admin. Verifikasi alamat penerima sebelum penyerahan kredensial melalui kanal privat. Role staf berasal dari default database dan trigger profil. Perubahan peran melalui API tidak tersedia. Daftar memakai profil, sehingga tidak mengekspos metadata privat Auth.
+Gunakan `SUPABASE_SERVICE_ROLE_KEY` hanya pada backend. Saat permintaan pertama yang terautentikasi, backend mendaftarkan digest bukti akses. Setelah rotasi kunci, hentikan instance dengan kunci lama dan mulai ulang backend. Periksa bahwa permintaan langsung ke Data API memakai token pengguna ditolak dan permintaan melalui FastAPI berhasil. Supabase Auth tetap digunakan untuk login dan pengaturan keamanan pribadi. Tinjau izin Realtime dan Storage secara terpisah jika diaktifkan.
+
+Semua endpoint FastAPI termasuk health memerlukan `Authorization: Bearer <access_token>`. Dokumentasi OpenAPI publik dimatikan. Gunakan `VITE_API_URL` dengan akhiran `/api/v1`. Di luar localhost gunakan HTTPS. API memetakan enum database `staf` ke `staff` pada profil.
+
+| Akses | Endpoint relatif terhadap /api/v1 |
+|---|---|
+| Owner dan admin | `POST /stock-assignments` dengan `staff_id` dan `product_id`, `GET /stock-assignments`, `DELETE /stock-assignments/{id}` |
+| Staff sesuai penugasan, admin dan owner | `GET /products`, `POST /stock-counts` dengan `product_id`, `expected_stock`, `physical_stock` dan `reason` |
+| Owner dan admin | `GET /stock-counts?status=pending` dan `POST /stock-counts/{id}/decision` dengan `decision` bernilai `approved` atau `rejected`. Jika selisih diterapkan ke produk dengan batch, kirim `batch_id` yang sesuai. |
+| Owner dan admin | `POST /users` dengan `full_name`, `email`, `password` (12–72 karakter) dan opsional `role`. `PATCH /users/{id}` mengubah nama atau role. `POST /users/{id}/status` menerima boolean `active`. Admin hanya mengelola staff. |
+| Owner | Laporan akhir, pengelolaan seluruh role, `DELETE /users/{id}`, `DELETE /products/{id}` dan `DELETE /audit-logs/{id}`. Relasi database dapat mencegah penghapusan. |
+
+Hanya satu hasil tertunda per produk. Jika saldo berubah, tolak hasil lama dan lakukan hitung ulang. Admin tidak dapat menyetujui hasilnya sendiri. Persetujuan menerapkan satu selisih ke satu batch. Penugasan, riwayat dan keputusan opname menggunakan API tanpa menambahkan layar baru. Status nonaktif baru berlaku pada akses aplikasi. Akun yang diblokir di Supabase Auth sebelum migrasi memerlukan owner untuk membuka blokir Auth.
 
 ## Review sebelum mengaktifkan provisioning
 
@@ -29,11 +37,11 @@ GET /api/v1/users menerima limit dan offset. POST /api/v1/users menerima full_na
 - Periksa Authentication settings agar pendaftaran publik dinonaktifkan. Tinjau juga provider login yang aktif. Hubungkan secret provisioning hanya sesudah konfigurasi tersebut terverifikasi.
 - Migration tambahan `002_readonly_profiles.sql` mencabut operasi tulis profil bagi klien dan menghapus policy update Owner lama. Periksa grant tingkat kolom dan policy tambahan di server. Minta persetujuan sebelum penerapan. Simpan definisi policy dan grant live jika rollback diperlukan. Trigger profil SECURITY DEFINER memerlukan hak insert milik pembuat fungsi.
 - Migration awal dan seed adalah arsip baseline. Menjalankan ulang pada project bersama berisiko konflik dan menggandakan data.
-- Uji dengan akun terpisah untuk ketiga role pada lingkungan yang disetujui. Cek login, reload, logout, navigasi langsung /akun/, daftar pengguna dan penolakan POST bagi Owner/Staf. Uji duplikasi email serta profil yang hilang. Passkey memerlukan dukungan perangkat, origin aman dan konfigurasi Auth yang sesuai.
+- Uji dengan akun terpisah untuk ketiga role pada lingkungan yang disetujui. Cek login, reload, logout, navigasi langsung /akun/, daftar pengguna dan penolakan POST bagi staf dan larangan eskalasi role bagi admin. Uji duplikasi email serta profil yang hilang. Passkey memerlukan dukungan perangkat, origin aman dan konfigurasi Auth yang sesuai.
 
 ## Pengujian lokal
 
-Jalankan `backend\.venv\Scripts\python -m unittest backend.test_accounts` dari root setelah dependency terpasang. Suite menggunakan mock HTTP upstream untuk memeriksa matriks akses, sesi invalid, profil hilang, penolakan field role dan duplikasi email.
+Jalankan `backend\.venv\Scripts\python -m unittest backend.test_accounts` dari root setelah dependency terpasang. Suite menggunakan mock HTTP upstream untuk memeriksa matriks akses, sesi invalid, profil hilang, pembatasan role dan duplikasi email.
 
 ## Verifikasi koneksi Phase 1
 

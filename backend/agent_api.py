@@ -12,10 +12,10 @@ from pydantic import BaseModel, Field, StrictBool, ValidationError, field_valida
 
 if __package__:
     from . import agent
-    from .security import Caller, Headers
+    from .security import Caller, Headers, plain_text
 else:
     import agent
-    from security import Caller, Headers
+    from security import Caller, Headers, plain_text
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
 RUN_COLUMNS = "id,user_id,instruction,mode,status,plan,steps,answer,created_at,finished_at"
@@ -245,7 +245,9 @@ async def detail(run_id: UUID, request: Request, caller: Caller, headers: Header
 
 
 class RenameRun(BaseModel):
-    title: str = Field(min_length=1, max_length=80, strip_whitespace=True)
+    model_config = {"extra": "forbid", "str_strip_whitespace": True}
+    title: str = Field(min_length=1, max_length=80)
+    validate_title = field_validator("title")(plain_text)
 
 
 @router.patch("/runs/{run_id}/title", response_model=Run)

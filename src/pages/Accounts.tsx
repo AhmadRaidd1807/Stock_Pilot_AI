@@ -95,9 +95,9 @@ export default function Accounts() {
             <td data-label="Nama" className="py-2">{row.full_name || "Tanpa nama"}</td><td data-label="Peran" className="capitalize">{row.role}</td>
             <td data-label="Terdaftar">{new Date(row.created_at).toLocaleDateString("id-ID")}</td>
             <td data-label="Status">{inactive === null ? "—" : inactive.includes(row.id) ? <span className="font-semibold text-alert">Nonaktif</span> : "Aktif"}</td>
-            {user?.role === "Admin" && <td data-label="Akses">{row.role === "staf" && inactive !== null && <button className={button} disabled={saving}
+            {user?.role === "Admin" && <td data-label="Akses">{row.role === "staff" && inactive !== null && <button className={button} disabled={saving}
               onClick={() => void setActive(row.id, row.full_name || "tanpa nama", inactive.includes(row.id))}>{inactive.includes(row.id) ? "Aktifkan" : "Nonaktifkan"}</button>}</td>}
-            {user?.role === "Admin" && <td data-label="Audit">{row.role === "staf" && <button className={button} disabled={saving}
+            {user?.role === "Admin" && <td data-label="Audit">{row.role === "staff" && <button className={button} disabled={saving}
               onClick={() => reconcile(row.id)}>Periksa audit</button>}</td>}
           </tr>)}</tbody></table>
         {!rows.length && <p>Halaman ini kosong.</p>}

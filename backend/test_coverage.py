@@ -89,7 +89,7 @@ class CoverageApiTest(unittest.TestCase):
         return httpx.Response(200,json={'business_date':'2026-12-26','status':'confirmed','revision':1,'sales_revision':0})
     def test_staff_read_sanitized_cannot_confirm_or_read_history(self):
         with patch('backend.analytics.valid_coverage_date'):
-            self.assertEqual(self.client.get('/api/v1/analytics/coverage/2026-12-26').json()['status'],'unverified')
+            self.assertEqual(self.client.get('/api/v1/analytics/coverage/2026-12-26').status_code,403)
             body={'expected_revision':0,'expected_sales_revision':0,'expected_count':0,'expected_quantity':0,'acknowledged':True,'note':'reconciled'}
             self.assertEqual(self.client.post('/api/v1/analytics/coverage/2026-12-26/confirm',json=body).status_code,403)
             self.assertEqual(self.client.get('/api/v1/analytics/coverage/2026-12-26/history').status_code,403)
@@ -102,11 +102,15 @@ class CoverageApiTest(unittest.TestCase):
     def test_snapshot_api_verified_and_mismatch_fail_closed(self):
         import json
         from datetime import datetime, timezone
-        self.role='staf'
+        self.role='admin'
         def upstream(req):
             self.calls.append(req)
             if req.url.path.endswith('/inventory_products_operational'):
                 return httpx.Response(200,json=[{k:v for k,v in P.items() if k!='buy_price'}],headers={'content-range':'0-0/1'})
+            if req.url.path.endswith('/rpc/manager_product_financials'):
+                return httpx.Response(200,json=[{'product_id':ID,'buy_price':'1.00'}])
+            if req.url.path.endswith('/po_outstanding'):
+                return httpx.Response(200,json=[],headers={'content-range':'*/0'})
             if req.url.path.endswith('/rpc/sales_coverage_snapshot'):
                 body=json.loads(req.content); start=date.fromisoformat(body['p_start']); end=date.fromisoformat(body['p_end'])
                 created='2021-01-01T00:00:00Z' if self.code=='mismatch' else P['created_at']
@@ -123,7 +127,7 @@ class CoverageApiTest(unittest.TestCase):
         item=response.json()['items'][0]
         self.assertTrue(item['quality_details']['forecast_eligible'])
         self.assertEqual(item['quality_details']['coverage_ratio'],'1.0000')
-        self.assertNotIn('procurement',item)
+        self.assertEqual(item['procurement']['inventory_value'],'4.00')
         self.assertTrue(all('unit_price' not in req.url.params.get('select','') for req in self.calls))
         self.code='mismatch'
         self.assertEqual(self.client.get('/api/v1/analytics/products').status_code,502)
@@ -153,11 +157,15 @@ class CoverageApiTest(unittest.TestCase):
         self.assertFalse(self.calls)
 
     def test_unexpected_snapshot_error_does_not_fallback(self):
-        self.role='staf'
+        self.role='admin'
         def broken(req):
             self.calls.append(req)
             if req.url.path.endswith('/inventory_products_operational'):
                 return httpx.Response(200,json=[{k:v for k,v in P.items() if k!='buy_price'}],headers={'content-range':'0-0/1'})
+            if req.url.path.endswith('/rpc/manager_product_financials'):
+                return httpx.Response(200,json=[{'product_id':ID,'buy_price':'1.00'}])
+            if req.url.path.endswith('/po_outstanding'):
+                return httpx.Response(200,json=[],headers={'content-range':'*/0'})
             if req.url.path.endswith('/rpc/sales_coverage_snapshot'):
                 return httpx.Response(403,json={'code':'42501'})
             raise AssertionError('unexpected fallback')

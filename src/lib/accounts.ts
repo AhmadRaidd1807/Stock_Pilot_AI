@@ -3,7 +3,7 @@ import { supabase } from "./supabase";
 export interface Account {
   id: string;
   full_name: string | null;
-  role: "owner" | "admin" | "staf";
+  role: "owner" | "admin" | "staff";
   created_at: string;
 }
 
@@ -23,18 +23,22 @@ export async function accountRequest<T>(path: string, options: RequestInit = {},
   if (!session?.data.session) throw new Error("Sesi berakhir. Masuk kembali.");
   const base = import.meta.env.VITE_API_URL?.trim().replace(/\/$/, "");
   if (!base) throw new Error("VITE_API_URL belum diatur.");
+  const endpoint = new URL(base, window.location.origin);
+  if (endpoint.protocol !== "https:" && !(endpoint.protocol === "http:" && ["localhost","127.0.0.1"].includes(endpoint.hostname))) throw new Error("API harus menggunakan HTTPS.");
   const timeout = AbortSignal.timeout(timeoutMs);
   let response: Response;
   let result: unknown;
   try {
     response = await fetch(base + path, {
-      ...options,
+      ...options, redirect: "error", cache: "no-store",
       signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
       headers: {
         Authorization: "Bearer " + session.data.session.access_token,
-        ...(options.body ? { "Content-Type": "application/json" } : {})
+        ...(options.body instanceof File ? { "Content-Type": options.body.type, "X-Image-Consent": "yes" } :
+          options.body ? { "Content-Type": "application/json" } : {})
       }
     });
+    if (response.status === 204) return undefined as T;
     const body = await response.text();
     try { result = JSON.parse(body); } catch { result = null; }
   } catch (error) {

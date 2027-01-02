@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 import httpx
+from supabase import acreate_client, PostgrestAPIError
+from pydantic import AfterValidator
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -22,7 +24,8 @@ if __package__:  # lokal: dijalankan sebagai backend.main
     from .analytics import router as analytics_router
     from .smart_inventory import router as smart_inventory_router
     from .automation import router as automation_router
-    from .security import Caller, Headers, Profile, PROFILE_FIELDS, checked
+    from .stock_counts import router as counts_router
+    from .security import authorize, backend_gate, plain_text, Caller, Headers, Profile, PROFILE_FIELDS, checked
 else:  # service Vercel dengan root "backend"
     from agent_api import router as agent_router
     from procurement import router as procurement_router
@@ -30,14 +33,22 @@ else:  # service Vercel dengan root "backend"
     from analytics import router as analytics_router
     from smart_inventory import router as smart_inventory_router
     from automation import router as automation_router
-    from security import Caller, Headers, Profile, PROFILE_FIELDS, checked
+    from stock_counts import router as counts_router
+    from security import authorize, backend_gate, plain_text, Caller, Headers, Profile, PROFILE_FIELDS, checked
 
 # Isolated test processes may opt out; normal deployments keep the existing behavior.
 if os.getenv("STOCKPILOT_DISABLE_DOTENV") != "1":
     load_dotenv(Path(__file__).with_name(".env.local"))
+
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120), AfterValidator(plain_text)]
+AccountRole = Literal["staff", "admin", "owner"]
+
+
 class StaffAccount(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    full_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    full_name: Name
+    role: AccountRole = "staff"
     email: EmailStr
     password: SecretStr = Field(min_length=12, max_length=72)
 
@@ -49,12 +60,32 @@ async def lifespan(app: FastAPI):
     if not (url.startswith("https://") or local_api) or not os.getenv("SUPABASE_ANON_KEY"):
         raise RuntimeError("Periksa konfigurasi Supabase backend.")
     async with httpx.AsyncClient(base_url=url, timeout=12) as client, httpx.AsyncClient(timeout=45) as llm:
+        key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+        app.state.db = await acreate_client(url, key) if key else None
+        client.event_hooks["request"].append(backend_gate(app.state.db, key))
         app.state.client = client
         app.state.llm = llm
-        yield
+        try:
+            yield
+        finally:
+            if app.state.db:
+                await app.state.db.postgrest.aclose()
 
 
-app = FastAPI(title="StockPilot AI", version="1.0", lifespan=lifespan)
+app = FastAPI(title="StockPilot AI", version="1.0", lifespan=lifespan, dependencies=[Depends(authorize)],
+              docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(counts_router)
+
+
+@app.exception_handler(PostgrestAPIError)
+async def database_error(request, error):
+    status = {"42501": 403, "23503": 409, "23505": 409, "23514": 409,
+              "PT409": 409, "P0001": 409, "22003": 422}.get(error.code, 502)
+    return JSONResponse({"detail": {403: "Akses ditolak.", 409: "Data berubah, duplikat, atau batch tidak sesuai.",
+                                    422: "Nilai di luar batas."}.get(status, "Database tidak tersedia.")}, status_code=status)
+
+
+
 app.include_router(operations_router)
 app.include_router(procurement_router)
 app.include_router(analytics_router)
@@ -126,8 +157,8 @@ async def audit_logs(request: Request, caller: Caller, headers: Headers,
 
 
 def admin_headers(caller: Profile):
-    if caller.role != "admin":
-        raise HTTPException(403, "Hanya Admin dapat mengelola pembuatan akun staf.")
+    if caller.role not in ("admin", "owner"):
+        raise HTTPException(403, "Hanya Admin dan Owner dapat mengelola pembuatan akun staf.")
     key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
     if not key:
         raise HTTPException(503, "Provisioning akun belum dikonfigurasi.")
@@ -148,6 +179,7 @@ async def record_staff_creation(client, headers, actor_id, staff_id):
 
 @app.post("/api/v1/users/{staff_id}/reconcile-audit")
 async def reconcile_audit(staff_id: UUID, request: Request, caller: Caller):
+    require(caller, "admin")
     headers = admin_headers(caller)
     if not await record_staff_creation(request.app.state.client, headers, caller.id, staff_id):
         raise HTTPException(409, "Audit belum terkonfirmasi. Periksa koneksi, migration, profil staf dan Admin pembuat.")
@@ -157,9 +189,14 @@ async def reconcile_audit(staff_id: UUID, request: Request, caller: Caller):
 @app.post("/api/v1/users", status_code=201)
 async def create_staff(request: Request, caller: Caller, body: StaffAccount):
     headers = admin_headers(caller)
+    if body.role != "staff" and caller.role != "owner":
+        raise HTTPException(403, "Admin hanya dapat membuat akun staff.")
+    metadata = {"stockpilot_staff_creator": str(caller.id)}
+    if caller.role == "owner":
+        metadata["stockpilot_role"] = "staf" if body.role == "staff" else body.role
     response = await request.app.state.client.post("/auth/v1/admin/users", headers=headers, json={
         "email": str(body.email), "password": body.password.get_secret_value(), "email_confirm": True,
-        "app_metadata": {"stockpilot_staff_creator": str(caller.id)},
+        "app_metadata": metadata,
         "user_metadata": {"full_name": body.full_name}
     })
     if response.is_error:
@@ -170,6 +207,8 @@ async def create_staff(request: Request, caller: Caller, body: StaffAccount):
             raise HTTPException(422, "Email atau password ditolak oleh Supabase.")
     # Auth creates the profile in the same transaction through on_auth_user_created.
     uid = UUID(checked(response)["id"])
+    if caller.role == "owner":
+        return {"id": uid, "audit": "recorded"}
     if not await record_staff_creation(request.app.state.client, headers, caller.id, uid):
         return JSONResponse(status_code=202, content={
             "id": str(uid), "audit": "pending",
@@ -196,22 +235,72 @@ async def set_staff_status(staff_id: UUID, request: Request, caller: Caller, hea
     client = request.app.state.client
     target = checked(await client.get("/rest/v1/profiles", headers=headers,
                                       params={"select": "id,role", "id": f"eq.{staff_id}"}))
-    # Only staff: an admin must not be able to lock out the owner or another admin.
-    if len(target) != 1 or target[0]["role"] != "staf":
-        raise HTTPException(403, "Hanya akun staf yang bisa dinonaktifkan atau diaktifkan.")
-    # Fail before changing anything when migration 021 has not been applied.
-    database_result(await client.post("/rest/v1/rpc/inactive_staff_ids", headers=headers, json={}))
-    checked(await client.put(f"/auth/v1/admin/users/{staff_id}", headers=service,
-                             json={"ban_duration": "none" if body.active else "876000h"}))
-    recorded = await client.post("/rest/v1/rpc/record_staff_status", headers=service,
-                                 json={"p_actor": str(caller.id), "p_staff": str(staff_id), "p_active": body.active})
-    return {"id": staff_id, "active": body.active, "audit": "recorded" if recorded.is_success else "pending"}
+    if len(target) != 1 or (caller.role != "owner" and target[0]["role"] != "staf") or staff_id == caller.id:
+        raise HTTPException(403, "Tidak boleh mengubah status akun ini.")
+    data = {"disabled": not body.active, "modified_by": str(caller.id)}
+    query = request.app.state.db.table("profiles").update(data).eq("id", str(staff_id))
+    if caller.role != "owner":
+        query = query.eq("role", "staf")
+    if not (await query.execute()).data:
+        raise HTTPException(403, "Akun tidak tersedia atau role berubah.")
+    # Only owners may remove a legacy Auth ban. New blocks are enforced by the profile.
+    if body.active and caller.role == "owner":
+        checked(await client.put(f"/auth/v1/admin/users/{staff_id}", headers=service, json={"ban_duration": "none"}))
+    return {"id": staff_id, "active": body.active, "audit": "recorded"}
+
+
+class AccountEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    full_name: Name | None = None
+    role: AccountRole | None = None
+
+
+@app.patch("/api/v1/users/{user_id}")
+async def edit_account(user_id: UUID, body: AccountEdit, caller: Caller, request: Request):
+    if caller.role == "admin" and body.role not in (None, "staff"):
+        raise HTTPException(403, "Admin hanya boleh mengelola staff.")
+    values = body.model_dump(exclude_none=True)
+    if not values:
+        raise HTTPException(422, "Perubahan kosong.")
+    if body.role == "staff":
+        values["role"] = "staf"
+    query = request.app.state.db.table("profiles").update({**values, "modified_by": str(caller.id)}).eq("id", str(user_id))
+    if caller.role == "admin":
+        query = query.eq("role", "staf")
+    rows = (await query.execute()).data
+    if not rows:
+        raise HTTPException(403, "Tidak boleh mengelola akun ini.")
+    return Profile.model_validate(rows[0])
+
+
+@app.delete("/api/v1/users/{user_id}")
+async def delete_account(user_id: UUID, caller: Caller, request: Request):
+    if caller.id == user_id:
+        raise HTTPException(403, "Tidak dapat menghapus akun sendiri.")
+    checked(await request.app.state.client.delete(f"/auth/v1/admin/users/{user_id}", headers=admin_headers(caller)))
+    return {"id": user_id}
+
+
+@app.delete("/api/v1/products/{product_id}")
+async def delete_product(product_id: UUID, request: Request, caller: Caller):
+    rows = (await request.app.state.db.table("products").delete().eq("id", str(product_id)).execute()).data
+    if not rows:
+        raise HTTPException(404, "Produk tidak ditemukan.")
+    return {"id": product_id}
+
+
+@app.delete("/api/v1/audit-logs/{log_id}")
+async def delete_audit(log_id: int, request: Request, caller: Caller):
+    rows = (await request.app.state.db.table("audit_logs").delete().eq("id", log_id).execute()).data
+    if not rows:
+        raise HTTPException(404, "Log tidak ditemukan.")
+    return {"id": log_id}
 
 
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["approve", "reject"]
-    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500), AfterValidator(plain_text)] = ""
     revision: int = Field(ge=0, strict=True)
     expected_total: Decimal = Field(ge=0)
 

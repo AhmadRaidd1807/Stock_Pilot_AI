@@ -38,6 +38,10 @@ class DashboardSecurityTest(unittest.TestCase):
         for role in ('owner','admin','staf'):
             self.role=role; self.calls.clear()
             response=self.client.get('/api/v1/dashboard/summary?days=7')
+            if role=='staf':
+                self.assertEqual(response.status_code,403)
+                self.assertFalse(self.calls)
+                continue
             self.assertEqual(response.status_code,200)
             data=response.json()
             self.assertEqual(data['value'],None if role=='staf' else '100.00')

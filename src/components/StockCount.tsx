@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { accountRequest } from "../lib/accounts";
-import { Modal } from "./ui";
+import { Modal, confirmDialog } from "./ui";
 
 type Product = {id:string;name:string;sku:string;stock:number};
 export default function StockCount({onClose}:{onClose:()=>void}) {
@@ -26,7 +26,11 @@ export default function StockCount({onClose}:{onClose:()=>void}) {
     try{
       const fresh=await accountRequest<Product>("/products/"+encodeURIComponent(selected.id));
       if(fresh.stock!==selected.stock){setError("Stok berubah sejak pencatatan. Pilih ulang produk dan hitung kembali.");setSelected(undefined);return;}
-      setError("Stok masih sama saat diperiksa. Penyimpanan adjustment opname menunggu validasi stok atomik di database.");
+      if(!await confirmDialog("Kirim hasil opname untuk persetujuan?"))return;
+      await accountRequest("/stock-counts",{method:"POST",body:JSON.stringify({
+        product_id:selected.id, expected_stock:selected.stock, physical_stock:Number(count), reason:reason.trim()
+      })});
+      setSelected(undefined);setCount("");setReason("");setError("Hasil opname terkirim untuk persetujuan.");
     }catch(e){setError(e instanceof Error?e.message:"Pemeriksaan stok gagal.");}
     finally{setChecking(false);}
   }

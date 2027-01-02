@@ -10,10 +10,13 @@ from backend.operations import Day
 class IdentifierTests(unittest.IsolatedAsyncioTestCase):
     async def test_exact_leading_zero_and_no_financial_field(self):
         row={"id":"00000000-0000-4000-8000-000000000001","sku":"00123","name":"A","buy_price":"secret"}
-        with patch("backend.operations.rest",AsyncMock(side_effect=[[row],[]])) as rest:
-            found=await lookup_identifier(None,SimpleNamespace(role="staf"),{},"00123")
+        with patch("backend.operations.rest",AsyncMock(side_effect=[[{"products":row}],[]])) as rest:
+            found=await lookup_identifier(None,SimpleNamespace(role="staf",id=row["id"]),{},"00123")
         self.assertNotIn("buy_price",found)
-        self.assertEqual(rest.await_args_list[0].kwargs["params"]["sku"],"eq.00123")
+        self.assertEqual(rest.await_args_list[0].kwargs["params"]["products.sku"],"eq.00123")
+        for call in rest.await_args_list:
+            self.assertEqual(call.args[3], "stock_assignments")
+            self.assertEqual(call.kwargs["params"]["staff_id"], "eq." + row["id"])
 
     async def test_collision_missing_and_invalid(self):
         for responses,status in [([[{"id":"00000000-0000-4000-8000-000000000001"}],[{"id":"00000000-0000-4000-8000-000000000002"}]],409),([[],[]],404)]:

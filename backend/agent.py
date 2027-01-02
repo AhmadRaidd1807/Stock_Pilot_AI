@@ -11,11 +11,13 @@ from uuid import UUID
 
 import httpx
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, model_validator
 
 if __package__:
+    from .security import plain_text
     from . import analytics
 else:
+    from security import plain_text
     import analytics
 
 if __package__:
@@ -50,7 +52,7 @@ class RequestedLine(StrictModel):
 
 
 class Instruction(StrictModel):
-    instruction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    instruction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000), AfterValidator(plain_text)]
     budget: Money | None = None
     days: Literal[7, 14, 30, 60, 90] | None = None
     product: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] | None = None

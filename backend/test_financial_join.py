@@ -98,9 +98,12 @@ class FinancialJoinTest(unittest.TestCase):
             self.role = "staf"; self.calls.clear()
             response = self.client.get('/api/v1/' + resource + '/' + A)
             self.assertNotIn(price, response.json())
-            self.assertEqual(len(self.calls), 1)
             if resource == 'products':
-                self.assertEqual(self.calls[0].url.path, '/rest/v1/inventory_products_operational')
+                self.assertEqual(len(self.calls),1)
+                self.assertEqual(self.calls[0].url.path, '/rest/v1/assigned_products')
+            else:
+                self.assertEqual(response.status_code,403)
+                self.assertFalse(self.calls)
 
     def test_errors_missing_and_ambiguous_never_fallback(self):
         for mode in ('error', 'missing', 'duplicate', 'invalid', 'extra'):

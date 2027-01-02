@@ -7,16 +7,17 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
+from postgrest import AsyncPostgrestClient, APIError
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+from pydantic import field_validator, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 if __package__:
     from .analytics_engine import stock_status as classify_stock, expiry_status
-    from .security import Caller, Headers
+    from .security import Caller, Headers, plain_text
     from .financial import FinancialJoinError, join_financial_rows, product_ids
 else:  # service Vercel dengan root "backend"
     from analytics_engine import stock_status as classify_stock, expiry_status
-    from security import Caller, Headers
+    from security import Caller, Headers, plain_text
     from financial import FinancialJoinError, join_financial_rows, product_ids
 
 router = APIRouter(prefix="/api/v1")
@@ -31,6 +32,12 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+    @field_validator("*")
+    @classmethod
+    def check_text(cls, value):
+        return plain_text(value)
+
+
 class Product(Input):
     sku: Text
     name: Text
@@ -38,15 +45,15 @@ class Product(Input):
     category: Text | None = None
     supplier_id: UUID | None = None
     buy_price: Money = Decimal(0)
-    min_stock: int = Field(0, ge=0, le=2147483647)
+    min_stock: int = Field(0, ge=0, le=2147483647, strict=True)
     qr_code: Text | None = None
 
 
 class Supplier(Input):
     name: Text
     contact: Text | None = None
-    lead_time_days: int = Field(3, ge=0)
-    moq: int = Field(1, ge=1)
+    lead_time_days: int = Field(3, ge=0, strict=True)
+    moq: int = Field(1, ge=1, strict=True)
 
 
 class Batch(Input):
@@ -59,7 +66,7 @@ class Transaction(Input):
     request_id: UUID
     product_id: UUID
     batch_id: UUID | None = None
-    qty: int = Field(ge=-2147483647, le=2147483647)
+    qty: int = Field(ge=-2147483647, le=2147483647, strict=True)
 
 
 class Movement(Transaction):
@@ -76,7 +83,7 @@ class Movement(Transaction):
 
 
 class Sale(Transaction):
-    qty: int = Field(gt=0, le=2147483647)
+    qty: int = Field(gt=0, le=2147483647, strict=True)
     unit_price: Money
     sold_on: date
 
@@ -173,10 +180,25 @@ async def attach_financials(request, headers, rows, kind):
         raise HTTPException(502, str(error)) from None
 
 
+def caller_table(request, headers, table):
+    # Use the PostgREST client from supabase-py with request-scoped JWT headers.
+    http = request.app.state.client
+    return AsyncPostgrestClient(str(http.base_url.join("/rest/v1")), headers=headers,
+                                http_client=http, retry_enabled=False).table(table)
+
+
+async def write_master(query):
+    try:
+        return (await query.execute()).data
+    except APIError as exc:
+        status = {"23505": 409, "23503": 422, "23514": 422, "42501": 403}.get(exc.code, 502)
+        raise HTTPException(status, "Perubahan data master ditolak.") from None
+
+
 def master_routes(name, table, schema, search_columns, sortable):
     def projection(role):
         if name == "products":
-            return PRODUCT_FIELDS
+            return "id,sku,name,stock,stock_status" if role == "staf" else PRODUCT_FIELDS
         return "*"
 
     @router.get("/" + name, name="list_" + name)
@@ -202,6 +224,12 @@ def master_routes(name, table, schema, search_columns, sortable):
             if product_id:
                 params["product_id"] = f"eq.{product_id}"
             add_dates(params, "expiry_date", start, end)
+        if caller.role == "staf":
+            if product_id:
+                params["id"] = f"eq.{product_id}"
+            params["staff_id"] = f"eq.{caller.id}"
+            rows = await rest(request, headers, "GET", "assigned_products", params=params)
+            return [{k: v for k, v in row.items() if k in projection(caller.role).split(",")} for row in rows]
         rows = await rest(request, headers, "GET", table, params=params)
         if name == "products":
             for row in rows:
@@ -218,6 +246,12 @@ def master_routes(name, table, schema, search_columns, sortable):
 
     @router.get("/" + name + "/{item_id}", name="detail_" + name)
     async def detail(item_id: UUID, request: Request, caller: Caller, headers: Headers):
+        if caller.role == "staf":
+            rows = await rest(request, headers, "GET", "assigned_products", params={
+                "staff_id": f"eq.{caller.id}", "id": f"eq.{item_id}", "select": projection(caller.role)})
+            if not rows:
+                raise HTTPException(403, "Produk tidak ditugaskan.")
+            return {k: v for k, v in rows[0].items() if k in projection(caller.role).split(",")}
         rows = await rest(request, headers, "GET", table, params={"id": f"eq.{item_id}", "select": projection(caller.role)})
         if not rows:
             raise HTTPException(404, "Data tidak ditemukan.")
@@ -230,12 +264,9 @@ def master_routes(name, table, schema, search_columns, sortable):
     @router.post("/" + name, status_code=201, name="create_" + name)
     async def create(body: schema, request: Request, caller: Caller, headers: Headers):
         manager(caller)
-        options = {"json": body.model_dump(mode="json")}
-        if name == "products":
-            # The financial RPC is deliberately not called after a successful write:
-            # a subsequent read failure must not make the client retry an insert.
-            options["params"] = {"select": PRODUCT_BASE_FIELDS}
-        rows = await rest(request, {**headers, "Prefer": "return=representation"}, "POST", "products" if name == "products" else table, **options)
+        query = caller_table(request, headers, "products" if name == "products" else table).insert(
+            body.model_dump(mode="json"))
+        rows = await write_master(query.select(PRODUCT_BASE_FIELDS) if name == "products" else query)
         if name == "products":
             if not rows:
                 # A successful upstream response can be committed without a returned row.
@@ -258,11 +289,9 @@ def master_routes(name, table, schema, search_columns, sortable):
             merged = schema.model_validate({**{key: old[key] for key in schema.model_fields}, **body})
         except ValidationError:
             raise HTTPException(422, "Nilai perubahan tidak valid.") from None
-        params = {"id": f"eq.{item_id}"}
-        if name == "products":
-            params["select"] = PRODUCT_BASE_FIELDS
-        rows = await rest(request, {**headers, "Prefer": "return=representation"}, "PATCH", "products" if name == "products" else table,
-                          params=params, json=merged.model_dump(mode="json", include=set(body)))
+        query = caller_table(request, headers, "products" if name == "products" else table).update(
+            merged.model_dump(mode="json", include=set(body))).eq("id", str(item_id))
+        rows = await write_master(query.select(PRODUCT_BASE_FIELDS) if name == "products" else query)
         if not rows:
             raise HTTPException(404, "Data tidak ditemukan.")
         if name == "products":
@@ -291,10 +320,19 @@ async def lookup_identifier(request: Request, caller: Caller, headers: Headers,
     # Identifiers are matched literally, never interpreted as URLs or query syntax.
     matches = {}
     for column in ("sku", "qr_code"):
-        rows = await rest(request, headers, "GET", "inventory_products_operational",
-                          params={"select": PRODUCT_FIELDS, column: "eq." + code, "limit": 2})
+        if caller.role == "staf":
+            # Filter the assignment first. Unassigned codes return the same 404 as unknown codes.
+            links = await rest(request, headers, "GET", "stock_assignments", params={
+                "select": "products!inner(id,sku,name,stock)", "staff_id": f"eq.{caller.id}",
+                "products." + column: "eq." + code, "limit": 2})
+            rows = [link["products"] for link in links if isinstance(link.get("products"), dict)]
+            fields = ("id", "sku", "name", "stock")
+        else:
+            rows = await rest(request, headers, "GET", "inventory_products_operational",
+                              params={"select": PRODUCT_FIELDS, column: "eq." + code, "limit": 2})
+            fields = PRODUCT_FIELDS.split(",")
         for row in rows:
-            clean = {key: row[key] for key in PRODUCT_FIELDS.split(",") if key in row}
+            clean = {key: row[key] for key in fields if key in row}
             try:
                 identity = str(UUID(str(clean["id"])))
             except (KeyError, ValueError, TypeError, AttributeError):
@@ -355,7 +393,7 @@ class CartLine(Input):
     id: UUID
     product_id: UUID
     batch_id: UUID | None = None
-    qty: int = Field(gt=0, le=100000)
+    qty: int = Field(gt=0, le=100000, strict=True)
     unit_price: Money
 
 

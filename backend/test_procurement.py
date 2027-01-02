@@ -48,6 +48,7 @@ class ProcurementTest(unittest.TestCase):
                                    ("POST",f"/{UID}/receipts",RECEIPT)]:
             self.assertEqual(self.call(method,path,body).status_code,403)
         self.assertFalse(self.requests)
+        app.dependency_overrides.clear()
         self.assertEqual(self.client.get(BASE).status_code,401)
 
     def test_validation(self):

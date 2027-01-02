@@ -1,5 +1,6 @@
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase";
+import { accountRequest, Account } from "./accounts";
 import { Role, User } from "./types";
 
 interface Context {
@@ -14,7 +15,7 @@ export const useAuth = () => useContext(AuthCtx);
 const IDLE_LIMIT = 15 * 60 * 1000;
 // Disimpan di localStorage supaya semua tab berbagi waktu aktivitas terakhir.
 const ACTIVITY_KEY = "stockpilot-last-activity";
-const roles = new Map<string, Role>([["owner", "Owner"], ["admin", "Admin"], ["staf", "Staf"]]);
+const roles = new Map<string, Role>([["owner", "Owner"], ["admin", "Admin"], ["staff", "Staf"]]);
 
 function loginError(error: { code?: string; message: string; status?: number }) {
   if (/invalid api key|invalid_api_key/i.test(error.message + " " + error.code)) return "Konfigurasi koneksi Supabase tidak valid. Periksa kecocokan URL dan key.";
@@ -55,24 +56,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setTimeout(async () => {
         if (request !== version) return;
         try {
-          const result = await client.from("profiles").select("full_name,role").eq("id", session.user.id).maybeSingle();
+          const profile = await accountRequest<Account>("/me");
           if (request !== version) return;
-          const role = roles.get(result.data?.role);
-          // Gangguan sesaat saat kembali ke tab tidak boleh mengeluarkan pengguna.
-          if (result.error && result.status !== 401 && loaded.current === session.user.id) return;
-          if (result.error || !result.data || !role) {
-            loaded.current = null;
-            setUser(null);
-            setError(result.status === 401 ? "Sesi telah berakhir. Masuk kembali." :
-              result.error ? "Gagal membaca profil. Periksa koneksi dan izin akses." :
-              !result.data ? "Profil pengguna tidak ditemukan. Hubungi Admin." : "Role pengguna tidak dikenali. Hubungi Admin.");
-            return;
-          }
+          const role = roles.get(profile.role);
+          if (!role || profile.id !== session.user.id) throw new Error("Profil tidak sesuai sesi.");
           loaded.current = session.user.id;
-          setUser({ id: session.user.id, name: result.data.full_name || session.user.email || "Pengguna", role });
+          setUser({ id: session.user.id, name: profile.full_name || session.user.email || "Pengguna", role });
           setError("");
         } catch {
-          if (request !== version || loaded.current === session.user.id) return;
+          if (request !== version) return;
+          loaded.current = null;
           setUser(null);
           setError("Profil gagal diverifikasi. Periksa koneksi atau hubungi Admin, lalu masuk kembali.");
         } finally {

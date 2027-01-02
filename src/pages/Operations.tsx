@@ -8,7 +8,6 @@ import { rupiah } from "../lib/format";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 import { Badge, Card, Skeleton, ButtonSpinner, Modal, ReloadButton, confirmDialog } from "../components/ui";
-import { supabase } from "../lib/supabase";
 
 type Module = "products" | "suppliers" | "batches" | "stock-movements" | "sales";
 type Row = Record<string, unknown> & { id: string };
@@ -110,18 +109,18 @@ export default function Operations({module}:{module:Module}){
 // Harga jual disimpan di tabel product_prices (migrasi 015).
  const [prices,setPrices]=useState<Record<string,number>>({});
  useEffect(()=>{setPrices({});
-  if(module!=="products"||!supabase||!rows.length)return;let active=true;
-  supabase.from("product_prices").select("product_id,sell_price").in("product_id",rows.map(r=>r.id)).then(({data,error})=>{if(!active)return;
-   if(error)message("Harga jual belum bisa dimuat. Pastikan migrasi 015 sudah dijalankan.");
-   else setPrices(Object.fromEntries((data??[]).map(p=>[p.product_id,Number(p.sell_price)])));});
+  if(module!=="products"||!manager||!rows.length)return;let active=true;
+  accountRequest<{product_id:string;sell_price:number}[]>("/prices?ids="+rows.map(r=>r.id).join(","))
+   .then(data=>{if(active)setPrices(Object.fromEntries(data.map(p=>[p.product_id,Number(p.sell_price)])));})
+   .catch(()=>{if(active)message("Harga jual belum bisa dimuat.");});
   return ()=>{active=false};},[module,rows]);
  const priced=(r:Row):Row=>module!=="products"?r:{...r,sell_price:prices[r.id],...(manager?{profit:profit(r.buy_price,prices[r.id])}:{})};
  const columns=module!=="products"?cfg.columns:["sku","name","stock","stock_status",...(manager?["buy_price","sell_price","profit"]:["sell_price"])];
  // Isi otomatis harga jual saat produk dipilih di form penjualan.
  useEffect(()=>{
-  if(module!=="sales"||!form?.product_id||!supabase)return;let active=true;
-  supabase.from("product_prices").select("sell_price").eq("product_id",form.product_id).maybeSingle().then(({data})=>{
-   if(active)setForm(f=>f?{...f,unit_price:data?String(data.sell_price):""}:f);});
+  if(module!=="sales"||!form?.product_id||!manager)return;let active=true;
+  accountRequest<{sell_price:number}[]>("/prices?ids="+form.product_id).then(([data])=>{
+   if(active)setForm(f=>f?{...f,unit_price:data?String(data.sell_price):""}:f);}).catch(()=>{if(active)message("Harga jual belum bisa dimuat.");});
   return ()=>{active=false};},[module,form?.product_id]);
  const show_=(k:string,v:unknown)=>cell(k,k==="product_id"?names[String(v)]??v:v,user?.role === "Staf" && (k === "unit_price" || k === "buy_price"));
  const set=(k:string,v:string)=>setForm(f=>({...f,[k]:v}));
@@ -142,7 +141,7 @@ export default function Operations({module}:{module:Module}){
     setForm(current=>current?({...current,product_id:product.id,batch_id:""}):null);setBalance(Number(product.stock));
    } else if(module==="products") show(product);
   }catch(e){if(!controller.signal.aborted && currentGeneration===generation.current){
-    if(e instanceof Error && e.message.startsWith("HTTP 404")){setUnknownCode(code);message("Produk belum terdaftar.");}
+    if(e instanceof Error && e.message.startsWith("HTTP 404")){setUnknownCode(code);message(manager?"Produk belum terdaftar.":"Kode tidak ditemukan dalam penugasan Anda.");}
     else message(e instanceof Error?e.message:"Pencarian produk gagal.");
    }}
   finally{if(scanController.current===controller){scanController.current=null;setScanBusy(false)}}
@@ -151,20 +150,23 @@ export default function Operations({module}:{module:Module}){
  const body:Record<string,unknown>={...form};for(const k of ["category","supplier_id","qr_code","contact","reason","batch_id"])if(body[k]==="")body[k]=null;
  if(id&&module==="batches")delete body.product_id;
  delete body.sell_price;
+ for(const field of ["qty","min_stock","moq","lead_time_days"])if(field in body && body[field]!=="")body[field]=Number(body[field]);
  if(tx){body.request_id=key;if(!(await confirmDialog("Catat "+form.qty+" unit untuk produk yang dipilih?")))return;}
  save(true);message("");try{const saved=await accountRequest<Row>("/"+module+(id?"/"+id:""),{method:id?"PATCH":"POST",body:JSON.stringify(body)});
  let note="Data berhasil disimpan.";
  const productId=id||saved?.id;
  if(module==="products"&&form.sell_price!==""){
-  const result=productId&&supabase?await supabase.from("product_prices").upsert({product_id:productId,sell_price:Number(form.sell_price)}):null;
-  if(!result||result.error)note="Produk tersimpan, tetapi harga jual gagal disimpan. Cek migrasi 015, lalu isi lewat Edit.";
+  try {
+   if(!productId)throw new Error();
+   await accountRequest("/prices/"+productId,{method:"POST",body:JSON.stringify({sell_price:form.sell_price})});
+  }catch{note="Produk tersimpan, tetapi harga jual gagal disimpan. Cek migrasi 015, lalu isi lewat Edit.";}
  }
  setForm(null);show(null);message(note);refresh(n=>n+1)}catch(e){message(e instanceof Error?e.message:"Gagal menyimpan.")}finally{save(false)}}
  return <div className="space-y-4">
  <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-extrabold">{cfg.title}</h1>
   <div className="flex items-center gap-2">{module==="products"&&<button className={ghost} onClick={()=>setCounting(true)}>Stock opname</button>}{module==="products"&&<button className={ghost} disabled={scanBusy} onClick={()=>setScanner(true)}>Pindai kode</button>}<ReloadButton onClick={()=>refresh(n=>n+1)} label={`Muat ulang ${cfg.title.toLowerCase()}`} />{(manager||tx)&&<button className={primary} onClick={()=>module==="sales"?setCart(true):open()}><Icon name="add"/>Tambah</button>}</div></div>
  <Card className="toolbar flex flex-wrap items-center gap-3 py-3"><input className={ctl} aria-label="Cari" placeholder="Cari…" value={query.q??""} onChange={e=>filter("q",e.target.value)}/>
- {module==="products"&&<><input className={ctl} placeholder="Kategori" aria-label="Kategori" onChange={e=>filter("category",e.target.value)}/><select className={ctl} aria-label="Kondisi stok" onChange={e=>filter("stock_status",e.target.value)}>{["","aman","rendah","habis"].map(i=><option key={i} value={i}>{words[i]??"Semua kondisi"}</option>)}</select><Picker source="suppliers" value={query.supplier_id??""} onChange={v=>filter("supplier_id",v)}/></>}
+ {module==="products"&&<><input className={ctl} placeholder="Kategori" aria-label="Kategori" onChange={e=>filter("category",e.target.value)}/><select className={ctl} aria-label="Kondisi stok" onChange={e=>filter("stock_status",e.target.value)}>{["","aman","rendah","habis"].map(i=><option key={i} value={i}>{words[i]??"Semua kondisi"}</option>)}</select><Picker source={manager?"suppliers":"products"} value={query[manager?"supplier_id":"product_id"]??""} onChange={v=>filter(manager?"supplier_id":"product_id",v)}/></>}
  {module==="suppliers"&&<input type="number" min="0" className={ctl} placeholder="Maks. lead time" aria-label="Maksimum lead time" onChange={e=>filter("max_lead_days",e.target.value)}/>}
  {(tx||module==="batches")&&<><Picker source="products" value={query.product_id??""} onChange={v=>filter("product_id",v)}/>{["start","end"].map(k=><label key={k} className="flex items-center gap-2 text-sm">{k==="start"?"Dari":"Sampai"}<input className={ctl} type="date" onChange={e=>filter(k,e.target.value)}/></label>)}</>}
  {module==="stock-movements"&&<select aria-label="Jenis transaksi" className={ctl} onChange={e=>filter("type",e.target.value)}>{["","in","out","adjustment"].map(k=><option key={k} value={k}>{words[k]??"Semua jenis"}</option>)}</select>}

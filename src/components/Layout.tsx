@@ -130,6 +130,8 @@ export default function Layout() {
   if (loading) return <Skeleton variant="screen" />;
   if (!user) return <Navigate to="/login" replace />;
   const current = NAV.find((n) => n.to === (pathname.toLowerCase().replace(/\/+$/, "") || "/"));
+  if (user.role === "Staf" && current?.to !== "/persediaan" && current?.to !== "/pengaturan") return <Navigate to="/persediaan" replace />;
+  if (current?.to === "/laporan" && user.role !== "Owner") return <Navigate to="/" replace />;
   if (!current || !current.roles.includes(user.role)) return <Navigate to="/" replace />;
   const link = (n: (typeof NAV)[number]) => (
     <NavLink key={n.to} to={n.to} end title={n.label} className={({ isActive }) => `side-link relative flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 transition-colors duration-200 before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-teal before:transition-transform before:duration-300 ${isActive ? "bg-teal/15 font-semibold text-teal before:scale-y-100" : "font-medium text-ink/70 before:scale-y-0 hover:bg-ink/5 hover:text-ink"}`}>

@@ -83,9 +83,8 @@ class AnalyticsApiTest(unittest.TestCase):
         return httpx.Response(404,json={'code':'PGRST202'})
     def test_staff_operational_without_financial_calls(self):
         response=self.client.get('/api/v1/analytics/products')
-        self.assertEqual(response.status_code,200)
-        self.assertNotIn('procurement',response.json()['items'][0])
-        self.assertFalse(any('financial' in r.url.path or 'po_outstanding' in r.url.path or 'sales_coverage_snapshot' in r.url.path for r in self.calls))
+        self.assertEqual(response.status_code,403)
+        self.assertFalse(self.calls)
         self.assertEqual(self.client.get('/api/v1/analytics/recommendations').status_code,403)
     def test_manager_and_invalid_input(self):
         self.role='owner'
@@ -102,6 +101,7 @@ class AnalyticsApiTest(unittest.TestCase):
         self.assertFalse(any(r.url.path.endswith('/po_outstanding') for r in self.calls))
         self.assertTrue(all('buy_price' not in r.url.params.get('select','') for r in self.calls))
     def test_pagination_and_search_use_operational_projection(self):
+        self.role="admin"
         response=self.client.get('/api/v1/analytics/products?limit=10&offset=5&sort=sku&q=beras')
         self.assertEqual(response.status_code,200)
         params=self.calls[0].url.params
@@ -111,6 +111,7 @@ class AnalyticsApiTest(unittest.TestCase):
         self.assertIn('beras',params['or'])
         self.assertNotIn('buy_price',params['select'])
     def test_enabled_missing_rpc_falls_back_only_to_unverified_reads(self):
+        self.role="admin"
         with patch.dict(os.environ,{'STOCKPILOT_TRUSTED_COVERAGE_ENABLED':'true'}):
             response=self.client.get('/api/v1/analytics/products')
         self.assertEqual(response.status_code,200)

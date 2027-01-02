@@ -33,6 +33,10 @@ class InventoryTransactionContractTest(unittest.TestCase):
             for kind in ('in', 'out'):
                 self.role = role; self.calls.clear()
                 response = self.client.post('/api/v1/stock-movements', json={'request_id': ID, 'product_id': ID, 'batch_id': BATCH, 'qty': 4, 'type': kind})
+                if role == 'staf':
+                    self.assertEqual(response.status_code,403)
+                    self.assertFalse(self.calls)
+                    continue
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json(), ID)
                 self.assertEqual(len(self.calls), 1)
@@ -55,8 +59,8 @@ class InventoryTransactionContractTest(unittest.TestCase):
             self.assertEqual(self.client.post('/api/v1/stock-movements', json={**body, **patch_data}).status_code, 422)
             self.assertFalse(self.calls)
 
-    def test_staff_sale_and_replay_forward_identical_request(self):
-        self.role = 'staf'
+    def test_admin_sale_and_replay_forward_identical_request(self):
+        self.role = 'admin'
         body = {'request_id': ID, 'product_id': ID, 'batch_id': BATCH, 'qty': 2, 'unit_price': '123.45', 'sold_on': '2026-12-26'}
         for _ in range(2):
             response = self.client.post('/api/v1/sales', json=body)
@@ -71,7 +75,7 @@ class InventoryTransactionContractTest(unittest.TestCase):
         self.assertEqual(self.calls[0].url.path, '/rest/v1/rpc/inventory_transaction')
 
     def test_changed_sale_request_conflict_and_permission_error(self):
-        self.role = 'staf'
+        self.role = 'admin'
         body = {'request_id': ID, 'product_id': ID, 'batch_id': BATCH,
                 'qty': 2, 'unit_price': '123.45', 'sold_on': '2026-12-26'}
         for code, upstream, expected in [('23505', 409, 409), ('42501', 403, 403), ('23514', 409, 422)]:

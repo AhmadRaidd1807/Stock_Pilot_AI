@@ -11,13 +11,13 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 if __package__:
-    from .security import Caller, Headers
+    from .security import Caller, Headers, plain_text
     from .operations import rest, attach_financials, pattern, add_dates, summary as operational_summary, DashboardSummary
     from .analytics_engine import calculate, expiry_status, stock_status as classify_stock
     from .analytics_policy import DEFAULT_POLICY
     from .coverage import validate_snapshot, evaluate
 else:
-    from security import Caller, Headers
+    from security import Caller, Headers, plain_text
     from operations import rest, attach_financials, pattern, add_dates, summary as operational_summary, DashboardSummary
     from analytics_engine import calculate, expiry_status, stock_status as classify_stock
     from analytics_policy import DEFAULT_POLICY
@@ -525,6 +525,7 @@ class CoverageChange(BaseModel):
         if not value: raise ValueError('Acknowledgement required')
         return value
     note: str = Field(min_length=1,max_length=500)
+    validate_text = field_validator("note")(plain_text)
 
 class CoverageHistoryEntry(BaseModel):
     model_config=ConfigDict(extra='forbid')

@@ -134,11 +134,8 @@ class AnalyticsFeaturesTest(unittest.TestCase):
         self.assertEqual(results.pop('procurement_attention'),2)
         self.assertEqual(results,self.client.get('/api/v1/dashboard/summary?days=14').json())
         self.role='staf'; self.calls.clear()
-        results=self.client.get('/api/v1/analytics/dashboard?days=14').json()
-        self.assertIsNone(results['revenue'])
-        self.assertIsNone(results['value'])
-        self.assertNotIn('procurement_attention',results)
-        self.assertEqual(len(self.calls),1)
+        self.assertEqual(self.client.get('/api/v1/analytics/dashboard?days=14').status_code,403)
+        self.assertFalse(self.calls)
 
     def test_operational_only_projection_skips_manager_financial_rpc(self):
         response=self.client.get('/api/v1/analytics/report-data/products?financial=false')
@@ -148,15 +145,15 @@ class AnalyticsFeaturesTest(unittest.TestCase):
 
     def test_expiry_ignores_empty_and_financial_not_given_to_staff(self):
         self.mode='expiry'; self.role='staf'
+        self.assertEqual(self.client.get('/api/v1/analytics/products').status_code,403)
+        self.assertFalse(self.calls)
+        self.role='admin'
         response=self.client.get('/api/v1/analytics/products')
         self.assertEqual(response.status_code,200)
         expiry=response.json()['items'][0]['expiry']
         self.assertEqual([expiry[k] for k in ('expired_qty','within_7_qty','within_14_qty','within_30_qty')],[2,3,4,5])
         self.assertEqual(len(expiry['batches']),5)
-        self.assertNotIn('current_cost_value_at_risk',expiry)
-        self.assertFalse(any('manager_' in call.url.path for call in self.calls))
-        self.role='admin'; self.calls.clear()
-        result=self.client.get('/api/v1/analytics/products').json()['items'][0]['expiry']
+        result=expiry
         self.assertEqual(result['current_cost_value_at_risk'],'17.50')
 
 class LeadTimeTest(unittest.TestCase):
