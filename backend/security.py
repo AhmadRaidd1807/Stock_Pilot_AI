@@ -40,12 +40,14 @@ async def current_profile(request: Request, headers: Headers) -> Profile:
         raise HTTPException(401, "Sesi tidak valid.")
     account = checked(identity)
     banned = account.get("banned_until")
+    if account.get("is_disabled") is True or account.get("disabled") is True or account.get("deleted_at"):
+        raise HTTPException(403, "Akun ini sudah dinonaktifkan.")
     if banned and datetime.fromisoformat(banned.replace("Z", "+00:00")) > datetime.now(timezone.utc):
         raise HTTPException(403, "Akun ini sudah dinonaktifkan.")
     uid = UUID(account["id"])
     profiles = checked(await client.get("/rest/v1/profiles", headers=headers,
                                         params={"select": PROFILE_FIELDS, "id": f"eq.{uid}"}))
-    if len(profiles) != 1 or profiles[0]["role"] not in ("owner", "admin", "staf"):
+    if len(profiles) != 1 or str(profiles[0].get("id")) != str(uid) or profiles[0]["role"] not in ("owner", "admin", "staf"):
         raise HTTPException(403, "Profil pengguna tidak tersedia.")
     return Profile.model_validate(profiles[0])
 

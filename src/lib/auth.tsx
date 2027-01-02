@@ -1,3 +1,4 @@
+import { accountRequest, AccountRequestError } from "./accounts";
 import { cleanupPush } from "./webPush";
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase";
@@ -57,24 +58,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setTimeout(async () => {
         if (request !== version) return;
         try {
-          const result = await client.from("profiles").select("full_name,role").eq("id", session.user.id).maybeSingle();
+          const profile = await accountRequest<{id:string;full_name:string|null;role:string}>("/me");
           if (request !== version) return;
-          const role = roles.get(result.data?.role);
-          // Gangguan sesaat saat kembali ke tab tidak boleh mengeluarkan pengguna.
-          if (result.error && result.status !== 401 && loaded.current === session.user.id) return;
-          if (result.error || !result.data || !role) {
-            loaded.current = null;
-            setUser(null);
-            setError(result.status === 401 ? "Sesi telah berakhir. Masuk kembali." :
-              result.error ? "Gagal membaca profil. Periksa koneksi dan izin akses." :
-              !result.data ? "Profil pengguna tidak ditemukan. Hubungi Admin." : "Role pengguna tidak dikenali. Hubungi Admin.");
-            return;
-          }
-          loaded.current = session.user.id;
-          setUser({ id: session.user.id, name: result.data.full_name || session.user.email || "Pengguna", role });
+          const role = roles.get(profile.role);
+          if (profile.id !== session.user.id || !role) throw new AccountRequestError("Profil tidak cocok dengan sesi.",403);
+          loaded.current = profile.id;
+          setUser({ id: profile.id, name: profile.full_name || session.user.email || "Pengguna", role });
           setError("");
-        } catch {
-          if (request !== version || loaded.current === session.user.id) return;
+        } catch (failure) {
+          if (request !== version) return;
+          const rejected = failure instanceof AccountRequestError && [401,403].includes(failure.status);
+          if (!rejected && loaded.current === session.user.id) return;
+          loaded.current = null;
+          if (rejected) void cleanupPush(false).catch(() => {});
           setUser(null);
           setError("Profil gagal diverifikasi. Periksa koneksi atau hubungi Admin, lalu masuk kembali.");
         } finally {

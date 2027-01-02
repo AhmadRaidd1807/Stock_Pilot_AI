@@ -5,6 +5,9 @@ import { env as processEnv } from "node:process";
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
+  if (Object.keys(env).some(name => /^VITE_.*(?:GATE|BACKEND.*SECRET)/i.test(name))) {
+    throw new Error("Konfigurasi backend gate tidak boleh memakai prefix VITE_.");
+  }
   // Fail before Vite serializes any privileged Supabase key into browser assets.
   for (const value of Object.values(env)) {
     if (value.startsWith("sb_secret_")) throw new Error("Secret Supabase ditemukan dalam konfigurasi frontend.");

@@ -8,7 +8,7 @@ import { rupiah } from "../lib/format";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
 import { Badge, Card, Skeleton, ButtonSpinner, Modal, ReloadButton, confirmDialog } from "../components/ui";
-import { supabase } from "../lib/supabase";
+
 
 type Module = "products" | "suppliers" | "batches" | "stock-movements" | "sales";
 type Row = Record<string, unknown> & { id: string };
@@ -110,18 +110,17 @@ export default function Operations({module}:{module:Module}){
 // Harga jual disimpan di tabel product_prices (migrasi 015).
  const [prices,setPrices]=useState<Record<string,number>>({});
  useEffect(()=>{setPrices({});
-  if(module!=="products"||!supabase||!rows.length)return;let active=true;
-  supabase.from("product_prices").select("product_id,sell_price").in("product_id",rows.map(r=>r.id)).then(({data,error})=>{if(!active)return;
-   if(error)message("Harga jual belum bisa dimuat. Pastikan migrasi 015 sudah dijalankan.");
-   else setPrices(Object.fromEntries((data??[]).map(p=>[p.product_id,Number(p.sell_price)])));});
+  if(module!=="products"||!rows.length)return;let active=true;
+  accountRequest<{product_id:string;sell_price:number}[]>("/product-prices?ids="+rows.map(r=>r.id).join(",")).then(data=>{if(active)setPrices(Object.fromEntries(data.map(p=>[p.product_id,Number(p.sell_price)])));})
+   .catch(()=>{if(active)message("Harga jual belum bisa dimuat melalui backend.");});
   return ()=>{active=false};},[module,rows]);
  const priced=(r:Row):Row=>module!=="products"?r:{...r,sell_price:prices[r.id],...(manager?{profit:profit(r.buy_price,prices[r.id])}:{})};
  const columns=module!=="products"?cfg.columns:["sku","name","stock","stock_status",...(manager?["buy_price","sell_price","profit"]:["sell_price"])];
  // Isi otomatis harga jual saat produk dipilih di form penjualan.
  useEffect(()=>{
-  if(module!=="sales"||!form?.product_id||!supabase)return;let active=true;
-  supabase.from("product_prices").select("sell_price").eq("product_id",form.product_id).maybeSingle().then(({data})=>{
-   if(active)setForm(f=>f?{...f,unit_price:data?String(data.sell_price):""}:f);});
+  if(module!=="sales"||!form?.product_id)return;let active=true;
+  accountRequest<{sell_price:number}[]>("/product-prices?ids="+form.product_id).then(data=>{
+   if(active)setForm(f=>f?{...f,unit_price:data[0]?String(data[0].sell_price):""}:f);}).catch(()=>{if(active)message("Harga jual belum dapat dimuat.");});
   return ()=>{active=false};},[module,form?.product_id]);
  const show_=(k:string,v:unknown)=>cell(k,k==="product_id"?names[String(v)]??v:v,user?.role === "Staf" && (k === "unit_price" || k === "buy_price"));
  const set=(k:string,v:string)=>setForm(f=>({...f,[k]:v}));
@@ -156,8 +155,8 @@ export default function Operations({module}:{module:Module}){
  let note="Data berhasil disimpan.";
  const productId=id||saved?.id;
  if(module==="products"&&form.sell_price!==""){
-  const result=productId&&supabase?await supabase.from("product_prices").upsert({product_id:productId,sell_price:Number(form.sell_price)}):null;
-  if(!result||result.error)note="Produk tersimpan, tetapi harga jual gagal disimpan. Cek migrasi 015, lalu isi lewat Edit.";
+  try { if(!productId) throw new Error(); await accountRequest("/product-prices/"+productId,{method:"PUT",body:JSON.stringify({sell_price:Number(form.sell_price)})}); }
+  catch { note="Produk tersimpan, tetapi harga jual gagal disimpan. Coba melalui Edit."; }
  }
  setForm(null);show(null);message(note);refresh(n=>n+1)}catch(e){message(e instanceof Error?e.message:"Gagal menyimpan.")}finally{save(false)}}
  return <div className="space-y-4">

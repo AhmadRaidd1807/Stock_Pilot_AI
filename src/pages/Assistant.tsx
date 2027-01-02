@@ -3,7 +3,7 @@ import AssistantAnswer, { Draft, Items, Run } from "../components/AssistantAnswe
 import { ButtonSpinner, confirmDialog } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
-import { supabase } from "../lib/supabase";
+
 import { newId } from "../lib/id";
 
 interface History { draft_enabled: boolean; runs: Run[] }
@@ -161,14 +161,9 @@ function AgentWorkspace({ userId }: { userId: string }) {
     void (async () => {
       const data = await accountRequest<History>("/agent/runs?limit=100", { signal: controller.signal });
       setDraftEnabled(data.draft_enabled);
-      if (!supabase) throw new Error("Koneksi Supabase belum tersedia.");
-      const { data: metadata, error } = await supabase.from("agent_run_metadata").select("run_id,title,archived_at");
-      if (error) throw new Error("Nama riwayat tidak dapat dimuat. Periksa akses tabel agent_run_metadata.");
       if (controller.signal.aborted || version !== historyVersion.current) return;
-      const byId = new Map((metadata ?? []).map(item => [item.run_id, item]));
-      setRuns(previous => data.runs.filter(item => byId.get(item.id)?.archived_at == null)
-        .map(item => ({ ...item, title: byId.get(item.id)?.title ?? item.title ?? null,
-          drafts: previous.find(row => row.id === item.id)?.drafts ?? item.drafts })));
+      setRuns(previous => data.runs.map(item => ({...item, drafts: previous.find(row => row.id === item.id)?.drafts ?? item.drafts})));
+
     })().catch(error => { if (!controller.signal.aborted) setError(message(error)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -322,9 +317,7 @@ function AgentWorkspace({ userId }: { userId: string }) {
     const title = editTitle.trim();
     if (!title) return;
     await perform("Menyimpan nama percakapan", async () => {
-      if (!supabase) throw new Error("Koneksi Supabase belum tersedia.");
-      const { error } = await supabase.from("agent_run_metadata").upsert({ run_id: item.turns[0].id, title }, { onConflict: "run_id" });
-      if (error) throw new Error("Nama riwayat gagal disimpan.");
+      await accountRequest("/agent/runs/"+item.turns[0].id+"/title",{method:"PATCH",body:JSON.stringify({title})});
       historyVersion.current++;
       setRuns(items => items.map(row => conversationOf(row) === item.id ? { ...row, title } : row));
       setEditing(""); setMenu("");
@@ -334,11 +327,7 @@ function AgentWorkspace({ userId }: { userId: string }) {
   async function remove(item: Conversation) {
     if (!await confirmDialog(`Hapus percakapan “${short(item.title)}”?`)) return;
     await perform("Menghapus percakapan", async () => {
-      if (!supabase) throw new Error("Koneksi Supabase belum tersedia.");
-      const archived_at = new Date().toISOString();
-      const { error } = await supabase.from("agent_run_metadata")
-        .upsert(item.turns.map(run => ({ run_id: run.id, archived_at })), { onConflict: "run_id" });
-      if (error) throw new Error("Percakapan gagal dihapus.");
+      for (const run of item.turns) await accountRequest("/agent/runs/"+run.id,{method:"DELETE"});
       historyVersion.current++;
       setRuns(items => items.filter(row => conversationOf(row) !== item.id));
       write(draftKey(item.id), "");

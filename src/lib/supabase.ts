@@ -23,6 +23,10 @@ export const supabase = configError ? null : createClient(url, key, {
   auth: { experimental: { passkey: true } },
   global: {
     fetch: (input, init) => {
+      const target = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (target.pathname === "/rest/v1" || target.pathname.startsWith("/rest/v1/")) {
+        return Promise.reject(new Error("Akses database bisnis harus melalui backend StockPilot."));
+      }
       const timeout = AbortSignal.timeout(15000);
       return fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
     }

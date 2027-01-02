@@ -4,7 +4,7 @@ import { ButtonSpinner, Modal } from "./ui";
 import { accountRequest } from "../lib/accounts";
 import { rupiah } from "../lib/format";
 import { newId } from "../lib/id";
-import { supabase } from "../lib/supabase";
+
 
 interface Product { id: string; name: string; sku: string; stock: number; unit: string }
 interface Batch { id: string; batch_code: string; expiry_date: string; qty: number }
@@ -47,7 +47,7 @@ export function SalesCart({ onClose, onSaved }: { onClose: () => void; onSaved: 
     if (lines.length >= 30) { setError("Satu transaksi maksimal 30 barang."); return; }
     try {
       const batches = await accountRequest<Batch[]>("/batches?limit=100&product_id=" + product.id);
-      const price = supabase ? (await supabase.from("product_prices").select("sell_price").eq("product_id", product.id).maybeSingle()).data : null;
+      const price = (await accountRequest<{sell_price:number}[]>("/product-prices?ids="+product.id))[0] ?? null;
       // Batch yang belum kedaluwarsa dan paling dekat tanggalnya dipilih dulu (FEFO).
       const first = batches.find(batch => batch.qty > 0 && batch.expiry_date >= today());
       setLines(items => items.some(line => line.product.id === product.id) ? items : [...items, {

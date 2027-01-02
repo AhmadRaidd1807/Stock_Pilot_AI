@@ -16,6 +16,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints
 
 if __package__:  # lokal: dijalankan sebagai backend.main
+    from .database_client import gate_hook
+    from .business_api import router as business_router
     from .agent_api import router as agent_router
     from .procurement import router as procurement_router
     from .operations import router as operations_router
@@ -26,6 +28,8 @@ if __package__:  # lokal: dijalankan sebagai backend.main
     from .push_worker import router as push_worker_router
     from .security import Caller, Headers, Profile, PROFILE_FIELDS, checked
 else:  # service Vercel dengan root "backend"
+    from database_client import gate_hook
+    from business_api import router as business_router
     from agent_api import router as agent_router
     from procurement import router as procurement_router
     from operations import router as operations_router
@@ -52,13 +56,14 @@ async def lifespan(app: FastAPI):
     local_api = re.fullmatch(r"http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}", url)
     if not (url.startswith("https://") or local_api) or not os.getenv("SUPABASE_ANON_KEY"):
         raise RuntimeError("Periksa konfigurasi Supabase backend.")
-    async with httpx.AsyncClient(base_url=url, timeout=12) as client, httpx.AsyncClient(timeout=45) as llm:
+    async with httpx.AsyncClient(base_url=url, timeout=12, follow_redirects=False, event_hooks={"request": [gate_hook(url)]}) as client, httpx.AsyncClient(timeout=45) as llm:
         app.state.client = client
         app.state.llm = llm
         yield
 
 
 app = FastAPI(title="StockPilot AI", version="1.0", lifespan=lifespan)
+app.include_router(business_router)
 app.include_router(operations_router)
 app.include_router(procurement_router)
 app.include_router(analytics_router)
