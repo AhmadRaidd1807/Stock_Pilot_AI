@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-import ts from 'typescript';
+import { createPushBrowser } from './push-harness.mjs';
 function worker() {
   const handlers={}, displayed=[], navigated=[], opened=[];
   let focused=0, closed=0;
@@ -59,17 +59,8 @@ test('logout message clears binding before acknowledgment',async()=>{
 test('worker has no fetch cache handler and subscription change clears binding',async()=>{
   const w=worker();assert.equal(w.handlers.fetch,undefined);await w.event('pushsubscriptionchange');assert.equal(w.ctx.fakeDevice,null);
 });
-function browserModule() {
-  let requested=0;
-  const ctx=vm.createContext({exports:{},require:name=> name==='./supabase'?{supabase:null}:{accountRequest:async()=>{throw Error('not configured');}},
-    window:{isSecureContext:true,Notification:{}},navigator:{serviceWorker:{},locks:undefined},
-    Notification:{permission:'default',requestPermission:async()=>{requested++;return 'denied';}},localStorage:{getItem:()=>null},
-    setTimeout,clearTimeout,Promise,Uint8Array,atob});
-  ctx.window.PushManager={};
-  const code=ts.transpileModule(fs.readFileSync('src/lib/webPush.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInContext(code,ctx);
-  return {api:ctx.exports,ctx,get requested(){return requested;}};
-}
+function browserModule() { return createPushBrowser({permission:'default',permissionResult:'denied'}); }
+
 test('browser module does not request permission on import or support check',()=>{
   const b=browserModule();assert.equal(b.requested,0);assert.equal(b.api.pushPermission(),'default');assert.equal(b.requested,0);
 });
@@ -79,4 +70,11 @@ test('explicit enable requests permission and explains denial',async()=>{
 test('unsupported browsers keep notifications optional',async()=>{
   const b=browserModule();b.ctx.window.isSecureContext=false;
   assert.equal(b.api.pushPermission(),'unsupported');await assert.rejects(b.api.enablePush('user'),/Notification Center/);assert.equal(b.requested,0);
+});
+
+test('SW diagnostic ping returns only a version and does not disclose browser binding',async()=>{
+  const w=worker();let reply;
+  await w.event('message',{source:{url:'https://stockpilot.test/'},data:{type:'PUSH_DIAGNOSTICS'},ports:[{postMessage(value){reply=value;}}]});
+  assert.equal(JSON.stringify(reply),JSON.stringify({version:'registration-v2'}));
+  assert.equal(w.ctx.fakeDevice,'device-a');
 });

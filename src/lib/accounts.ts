@@ -1,5 +1,9 @@
 import { supabase } from "./supabase";
 
+export class AccountRequestError extends Error {
+  constructor(message: string, public status: number, public reason: "http" | "network" | "timeout" = "http") { super(message); this.name = "AccountRequestError"; }
+}
+
 export interface Account {
   id: string;
   full_name: string | null;
@@ -39,8 +43,8 @@ export async function accountRequest<T>(path: string, options: RequestInit = {},
     try { result = JSON.parse(body); } catch { result = null; }
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    if (timeout.aborted) throw new Error("Waktu tunggu backend habis. Periksa status sebelum mengulangi tindakan.");
-    throw new Error("Koneksi ke backend gagal. Periksa apakah FastAPI berjalan dan origin frontend diizinkan oleh CORS.");
+    if (timeout.aborted) throw new AccountRequestError("Waktu tunggu backend habis. Periksa status sebelum mengulangi tindakan.", 0, "timeout");
+    throw new AccountRequestError("Koneksi ke backend gagal. Periksa apakah FastAPI berjalan dan origin frontend diizinkan oleh CORS.", 0, "network");
   }
   if (!response.ok) {
     const detail = result && typeof result === "object" && "detail" in result ? result.detail : null;

@@ -23,7 +23,13 @@ function safeTarget(value) {
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 self.addEventListener('message', event => {
-  if (event.data?.type !== 'PUSH_BINDING' || !event.source?.url || new URL(event.source.url).origin !== self.location.origin) return;
+  if (!event.source?.url || new URL(event.source.url).origin !== self.location.origin) return;
+  if (event.data?.type === 'PUSH_DIAGNOSTICS') {
+    // Version only: never expose the stored device binding or subscription information.
+    event.ports[0]?.postMessage({version:'registration-v2'});
+    return;
+  }
+  if (event.data?.type !== 'PUSH_BINDING') return;
   event.waitUntil(bindingStore('readwrite', store => store.put(event.data.device || null, 'device'))
     .then(async () => {
       if (!event.data.device) {

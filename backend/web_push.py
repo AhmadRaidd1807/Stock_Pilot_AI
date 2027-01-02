@@ -7,7 +7,7 @@ import re
 import socket
 from urllib.parse import urlsplit
 from uuid import UUID
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 if __package__:
     from .security import Caller, Headers
@@ -140,7 +140,8 @@ async def rpc(request, headers, action, data=None):
 
 
 @router.get('/config')
-async def config(caller: Caller):
+async def config(caller: Caller, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
     settings = configuration()
     return {'enabled': bool(settings), 'public_key': settings['public'] if settings else None}
 

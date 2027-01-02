@@ -87,6 +87,14 @@ class PushAPITest(unittest.TestCase):
         self.client.get('/api/v1/push/devices')
         self.assertEqual(self.calls[-1]['p_action'],'devices')
 
+    def test_enabled_config_exposes_only_public_key_and_is_not_cached(self):
+        response = self.client.get('/api/v1/push/config')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'enabled': True, 'public_key': 'public-fixture'})
+        self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
+        self.assertNotIn('private-fixture', response.text)
+        self.assertNotIn('ops@example.com', response.text)
+
     def test_disabled_push_exposes_no_private_configuration(self):
         with patch('backend.web_push.configuration',return_value=None):
             self.assertEqual(self.client.get('/api/v1/push/config').json(),{'enabled':False,'public_key':None})
