@@ -1,3 +1,4 @@
+import PushSettings from "../components/PushSettings";
 import { FormEvent, InputHTMLAttributes, useEffect, useState } from "react";
 import { Card, CardTitle, ButtonSpinner, Modal } from "../components/ui";
 import ThemeToggle from "../components/ThemeToggle";
@@ -160,6 +161,7 @@ export default function Settings() {
       <Card className="mb-5">
         <CardTitle title="Tampilan" hint="Pilih mode terang atau gelap." right={<ThemeToggle />} />
       </Card>
+      <PushSettings />
       <ChangePassword />
       <Card>
         <CardTitle title="Face ID & biometrik" hint="Masuk pakai wajah, sidik jari, atau PIN perangkat." />

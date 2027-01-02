@@ -5,3 +5,5 @@ uvicorn>=0.35,<1
 python-dotenv>=1,<2
 
 Pillow>=11,<14
+
+pywebpush>=2.0,<3

@@ -1,3 +1,4 @@
+import { PushOnboarding } from "./components/PushSettings";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./lib/auth";
 import { ThemeProvider } from "./lib/theme";
@@ -21,6 +22,7 @@ export default function App() {
     <ThemeProvider>
       <BrowserRouter>
         <AuthProvider>
+          <PushOnboarding />
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route element={<Layout />}>

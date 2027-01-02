@@ -1,3 +1,4 @@
+import { cleanupPush } from "./webPush";
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase";
 import { Role, User } from "./types";
@@ -44,6 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const request = ++version;
       clearTimeout(restoreTimer);
       if (!session) {
+        void cleanupPush(false).catch(() => {});
         loaded.current = null;
         try { localStorage.removeItem(ACTIVITY_KEY); } catch { /* storage diblokir */ }
         setUser(null);
@@ -117,6 +119,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch { return "Layanan login tidak dapat dihubungi."; }
   }
   async function logout() {
+    // Push cleanup must never prevent sign-out, even if the network is unavailable.
+    await Promise.race([cleanupPush().catch(() => {}), new Promise(resolve => setTimeout(resolve, 5000))]);
     try {
       const result = await supabase?.auth.signOut({ scope: "local" });
       if (result?.error) throw result.error;
