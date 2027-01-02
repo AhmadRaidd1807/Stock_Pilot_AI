@@ -1,0 +1,86 @@
+[
+  {
+    "file": "src/components/AutomationPanel.tsx",
+    "static": 1,
+    "async": 0,
+    "native": 0
+  },
+  {
+    "file": "src/components/ManualStockIn.tsx",
+    "static": 1,
+    "async": 1,
+    "native": 0
+  },
+  {
+    "file": "src/components/ProductFields.tsx",
+    "static": 2,
+    "async": 2,
+    "native": 0
+  },
+  {
+    "file": "src/components/SalesCart.tsx",
+    "static": 0,
+    "async": 2,
+    "native": 0
+  },
+  {
+    "file": "src/components/StockCount.tsx",
+    "static": 0,
+    "async": 1,
+    "native": 0
+  },
+  {
+    "file": "src/pages/Categories.tsx",
+    "static": 1,
+    "async": 0,
+    "native": 0
+  },
+  {
+    "file": "src/pages/Dashboard.tsx",
+    "static": 1,
+    "async": 0,
+    "native": 0
+  },
+  {
+    "file": "src/pages/Labels.tsx",
+    "static": 1,
+    "async": 0,
+    "native": 0
+  },
+  {
+    "file": "src/pages/Operations.tsx",
+    "static": 7,
+    "async": 5,
+    "native": 0
+  },
+  {
+    "file": "src/pages/POS.tsx",
+    "static": 3,
+    "async": 2,
+    "native": 0
+  },
+  {
+    "file": "src/pages/PurchaseOrders.tsx",
+    "static": 1,
+    "async": 4,
+    "native": 0
+  },
+  {
+    "file": "src/pages/Receiving.tsx",
+    "static": 1,
+    "async": 0,
+    "native": 0
+  },
+  {
+    "file": "src/pages/Reports.tsx",
+    "static": 6,
+    "async": 2,
+    "native": 0
+  },
+  {
+    "file": "src/pages/Schedule.tsx",
+    "static": 4,
+    "async": 0,
+    "native": 0
+  }
+]

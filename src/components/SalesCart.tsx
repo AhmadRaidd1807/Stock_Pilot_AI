@@ -1,3 +1,5 @@
+import SearchCombobox from "./SearchCombobox";
+import { Select } from "./SearchCombobox";
 import { FormEvent, useEffect, useState } from "react";
 import Scanner from "./Scanner";
 import { ButtonSpinner, Modal } from "./ui";
@@ -21,27 +23,14 @@ export function SalesCart({ onClose, onSaved }: { onClose: () => void; onSaved: 
   const [receiptId] = useState(() => newId());
   const [lines, setLines] = useState<Line[]>([]);
   const [date, setDate] = useState(today);
-  const [query, setQuery] = useState("");
-  const [found, setFound] = useState<Product[]>([]);
   const [scanner, setScanner] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    if (!query.trim()) { setFound([]); return; }
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      accountRequest<Product[]>("/products?limit=8&q=" + encodeURIComponent(query.trim()), { signal: controller.signal })
-        .then(rows => { if (!controller.signal.aborted) setFound(rows); })
-        .catch(e => { if (!controller.signal.aborted) setError(errorText(e)); });
-    }, 300);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [query]);
-
   const change = (id: string, patch: Partial<Line>) => setLines(items => items.map(line => line.id === id ? { ...line, ...patch } : line));
 
   async function add(product: Product) {
-    setQuery(""); setFound([]); setError("");
+    setError("");
     const existing = lines.find(line => line.product.id === product.id);
     if (existing) { change(existing.id, { qty: String(Number(existing.qty) + 1) }); return; }
     if (lines.length >= 30) { setError("Satu transaksi maksimal 30 barang."); return; }
@@ -82,20 +71,11 @@ export function SalesCart({ onClose, onSaved }: { onClose: () => void; onSaved: 
   return <Modal title="Transaksi penjualan" wide onClose={() => { if (!busy) onClose(); }}>
     {scanner && <Scanner onClose={() => setScanner(false)} onScan={code => void scan(code)} />}
     <form onSubmit={save} onKeyDown={e => { if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") e.preventDefault(); }} className="space-y-3">
-      <div className="flex gap-2">
-        <input className={field + " min-w-0 flex-1"} value={query} onChange={e => setQuery(e.target.value)} placeholder="Cari nama atau SKU produk…" aria-label="Cari produk" />
-        <button type="button" className={ghost} onClick={() => setScanner(true)}>Pindai</button>
-      </div>
-      {!!found.length && <ul className="max-h-48 divide-y divide-line overflow-auto rounded-xl border border-line">
-        {found.map(product => <li key={product.id}><button type="button" disabled={product.stock < 1} onClick={() => void add(product)} className="flex w-full justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-teal/10 disabled:opacity-40">
-          <span>{product.name} <span className="text-xs text-ink/50">{product.sku}</span></span><span className="shrink-0 text-xs">Stok {product.stock}</span>
-        </button></li>)}
-      </ul>}
+      <div className="flex flex-wrap items-end gap-2"><div className="min-w-0 flex-1"><SearchCombobox source="products" label="Tambah produk penjualan" value="" params={{active:'true'}} disabled={busy} onChange={(_,row)=>{if(row)void add(row as unknown as Product)}}/></div><button type="button" className={ghost} disabled={busy} onClick={()=>setScanner(true)}>Pindai</button></div>
       <ul className="divide-y divide-line">{lines.map(line => <li key={line.id} className="flex flex-wrap items-center gap-2 py-2">
         <span className="min-w-40 flex-1 text-sm font-semibold">{line.product.name}<span className="block text-xs font-normal text-ink/50">Stok {line.product.stock} {line.product.unit}</span></span>
-        {!!line.batches.length && <select className={field} aria-label={"Batch " + line.product.name} value={line.batchId} onChange={e => change(line.id, { batchId: e.target.value })}>
-          <option value="">Pilih batch</option>{line.batches.filter(batch => batch.qty > 0).map(batch => <option key={batch.id} value={batch.id}>{batch.batch_code} · {batch.expiry_date} · {batch.qty}</option>)}
-        </select>}
+        {!!line.batches.length&&<SearchCombobox source="batches" label={'Batch '+line.product.name} hideLabel required value={line.batchId} params={{product_id:line.product.id,available:'true',start:today()}} disabled={busy} onChange={id=>change(line.id,{batchId:id})}/>}
+
         <input className={field + " w-20"} type="number" min={1} step={1} aria-label={"Jumlah " + line.product.name} value={line.qty} onChange={e => change(line.id, { qty: e.target.value })} />
         <input className={field + " w-32"} type="number" min={0} step="0.01" placeholder="Harga" aria-label={"Harga " + line.product.name} value={line.price} onChange={e => change(line.id, { price: e.target.value })} />
         <button type="button" onClick={() => setLines(items => items.filter(item => item.id !== line.id))} className="px-2 text-sm text-alert">Hapus</button>

@@ -1,3 +1,4 @@
+import { Select } from "../components/SearchCombobox";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import AnalyticsPanel from "../components/AnalyticsPanel";
@@ -68,11 +69,11 @@ export default function Dashboard() {
   const manager = user?.role === "Owner" || user?.role === "Admin";
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-extrabold sm:text-3xl">Dashboard</h1>
+      <h1 className="text-2xl font-extrabold sm:text-3xl">Dashboard</h1>{user?.role!=="Staf"&&<Link to="/penerimaan" className="text-sm font-semibold text-teal">Buka penerimaan barang / scan QR PO</Link>}
       <div className="flex gap-2 text-sm">
-        <select aria-label="Periode transaksi" value={days} onChange={e=>setDays(Number(e.target.value))} className="rounded-xl border border-line bg-surface/80 px-3 py-2 text-sm font-medium text-ink shadow-sm">
+        <Select aria-label="Periode transaksi" value={days} onChange={e=>setDays(Number(e.target.value))} className="rounded-xl border border-line bg-surface/80 px-3 py-2 text-sm font-medium text-ink shadow-sm">
           {[7,30,90].map(d=><option key={d} value={d}>{d} hari terakhir</option>)}
-        </select>
+        </Select>
         <ReloadButton onClick={()=>refresh(n=>n+1)} />
       </div>
     </div>

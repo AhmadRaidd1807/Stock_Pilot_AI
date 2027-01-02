@@ -1,25 +1,16 @@
+import SearchCombobox from "./SearchCombobox";
+import { Select } from "./SearchCombobox";
 import { FormEvent, useEffect, useState } from "react";
 import { accountRequest } from "../lib/accounts";
 import { Modal } from "./ui";
 
 type Product = {id:string;name:string;sku:string;stock:number};
 export default function StockCount({onClose}:{onClose:()=>void}) {
-  const [search,setSearch]=useState("");
-  const [rows,setRows]=useState<Product[]>([]);
   const [selected,setSelected]=useState<Product>();
   const [count,setCount]=useState("");
   const [reason,setReason]=useState("");
   const [error,setError]=useState("");
   const [checking,setChecking]=useState(false);
-  useEffect(()=>{
-    const controller=new AbortController();
-    const timer=window.setTimeout(()=>{
-      accountRequest<Product[]>("/products?limit=25&q="+encodeURIComponent(search),{signal:controller.signal})
-        .then(items=>{if(!controller.signal.aborted)setRows(items);})
-        .catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:"Gagal memuat produk.");});
-    },200);
-    return ()=>{clearTimeout(timer);controller.abort();};
-  },[search]);
   async function review(event:FormEvent){
     event.preventDefault();if(!selected)return;
     setChecking(true);setError("");
@@ -33,9 +24,7 @@ export default function StockCount({onClose}:{onClose:()=>void}) {
   const valid=/^\d+$/.test(count) && Number.isSafeInteger(Number(count));
   return <Modal title="Preview stock opname" onClose={onClose}>
     <form onSubmit={review} className="space-y-3">
-      <label className="block text-sm">Cari produk<input value={search} onChange={e=>setSearch(e.target.value)} className="block w-full rounded border border-line bg-surface p-2" /></label>
-      <label className="block text-sm">Produk<select value={selected?.id??""} onChange={e=>{setSelected(rows.find(row=>row.id===e.target.value));setCount("");setError("");}} className="block w-full rounded border border-line bg-surface p-2">
-        <option value="">Pilih produk</option>{rows.map(row=><option key={row.id} value={row.id}>{row.name} · {row.sku}</option>)}</select></label>
+      <SearchCombobox source="products" label="Produk opname" value={selected?.id??''} onChange={(_,row)=>{setSelected(row as Product|undefined);setCount('');setError('')}}/>
       {selected && <p>Stok tercatat: {selected.stock}</p>}
       <label className="block text-sm">Jumlah fisik<input type="number" min="0" step="1" value={count} onChange={e=>setCount(e.target.value)} className="block w-full rounded border border-line bg-surface p-2" /></label>
       {selected && valid && <p>Selisih: {Number(count)-selected.stock}</p>}

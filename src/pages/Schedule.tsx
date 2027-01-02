@@ -1,3 +1,4 @@
+import { Select } from "../components/SearchCombobox";
 import { FormEvent, useEffect, useState } from "react";
 import { Badge, Card, CardTitle, Modal, Skeleton, confirmDialog } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
@@ -172,11 +173,11 @@ export default function Schedule() {
 
       <Card>
         <CardTitle title="Daftar jadwal" hint="Jadwal disimpan di Supabase dan bisa diakses lintas perangkat." right={
-          <select value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
+          <Select aria-label="Filter status jadwal" value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
             <option value="semua">Semua</option>
             <option value="aktif">Aktif</option>
             <option value="nonaktif">Nonaktif</option>
-          </select>
+          </Select>
         } />
         {loading ? <Skeleton variant="table" /> : <div className="space-y-3">
           {shown.map((j) => (
@@ -212,25 +213,25 @@ export default function Schedule() {
               <input required value={form.name} onChange={(e) => set("name", e.target.value)} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm outline-none focus:border-teal focus:ring-2 focus:ring-teal/20" placeholder="Contoh: Cek stok rendah harian" />
             </label>
             <label className="block text-sm font-semibold"><span className="mb-1 block">Jenis tugas</span>
-              <select value={form.type} onChange={(e) => set("type", e.target.value)} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm">
+              <Select aria-label="Jenis tugas jadwal" value={form.type} onChange={(e) => set("type", e.target.value)} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm">
                 {TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-              </select>
+              </Select>
             </label>
             <label className="block text-sm font-semibold"><span className="mb-1 block">Frekuensi</span>
-              <select value={form.freq} onChange={(e) => set("freq", e.target.value as Freq)} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm">
+              <Select aria-label="Frekuensi jadwal" value={form.freq} onChange={(e) => set("freq", e.target.value as Freq)} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm">
                 <option value="harian">Harian</option>
                 <option value="mingguan">Mingguan</option>
                 <option value="bulanan">Bulanan</option>
-              </select>
+              </Select>
             </label>
             <label className="block text-sm font-semibold"><span className="mb-1 block">Jam</span>
               <input type="time" required value={form.time} onChange={(e) => set("time", e.target.value)} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm" />
             </label>
             {form.freq !== "harian" && (
               <label className="block text-sm font-semibold"><span className="mb-1 block">{form.freq === "bulanan" ? "Hari pertama tiap bulan" : "Hari"}</span>
-                <select value={form.day} onChange={(e) => set("day", e.target.value)} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm">
+                <Select aria-label="Hari jadwal" value={form.day} onChange={(e) => set("day", e.target.value)} className="block w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm">
                   {DAYS.map((d) => <option key={d} value={d}>{d}</option>)}
-                </select>
+                </Select>
               </label>
             )}
             <label className="block text-sm font-semibold"><span className="mb-1 block">Catatan</span>

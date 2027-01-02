@@ -1,3 +1,4 @@
+import ReferenceQR from "../components/ReferenceQR";
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Card, Skeleton, ButtonSpinner, ReloadButton, confirmDialog } from "../components/ui";
 import { accountRequest } from "../lib/accounts";
@@ -6,7 +7,7 @@ import { money } from "../lib/procurement";
 
 interface PurchaseOrder {
   id: string; total: string; revision: number; code: string; status: "draft" | "approved" | "rejected"; reason: string | null; notes: string | null; created_by_ai: boolean; created_at: string;
-  needs_review: boolean; review_note: string | null; decision_note: string | null;
+  receiving_cancelled_at?:string|null; fulfillment: string; needs_review: boolean; review_note: string | null; decision_note: string | null;
   suppliers: { name: string } | null;
   purchase_order_items: { id: string; qty: number; cost_text: string; subtotal: string; products: { name: string; unit: string } | null }[];
 }
@@ -71,6 +72,7 @@ export default function Approval() {
           <span className="min-w-0">{item.products?.name}<span className="block text-ink/55">{item.qty} {item.products?.unit} × {money(item.cost_text)}</span></span>
           <span className="shrink-0 tabular-nums">{money(item.subtotal)}</span></li>)}</ul>
         <p className="mt-2 flex justify-between font-bold"><span>Total</span><span>{money(total)}</span></p>
+        {order.status==="approved"&&!order.receiving_cancelled_at&&order.fulfillment!=="received"&&<details className="mt-3"><summary className="cursor-pointer text-teal">QR penerimaan</summary><ReferenceQR reference={"STOCKPILOT:PO:v1:"+order.id} label={"QR penerimaan "+order.code}/></details>}
         {order.reason && <details className="mt-3 text-sm"><summary className="cursor-pointer font-semibold text-teal">Alasan pemesanan</summary>
           <ul className="mt-2 space-y-1">{order.reason.split("; ").map((line, i) => <li key={i}>{line}</li>)}</ul></details>}
         {order.notes && <p className="mt-3 text-sm">Catatan pengadaan: {order.notes}</p>}

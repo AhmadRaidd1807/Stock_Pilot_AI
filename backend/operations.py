@@ -32,12 +32,14 @@ class Input(BaseModel):
 
 
 class Product(Input):
-    sku: Text
+    sku: Text | None = None
     name: Text
     unit: Text = "pcs"
     category: Text | None = None
+    category_id: UUID | None = None
     supplier_id: UUID | None = None
     buy_price: Money = Decimal(0)
+    is_active: bool = True
     min_stock: int = Field(0, ge=0, le=2147483647)
     qr_code: Text | None = None
 
@@ -51,7 +53,7 @@ class Supplier(Input):
 
 class Batch(Input):
     product_id: UUID
-    batch_code: Text
+    batch_code: Text | None = None
     expiry_date: date
 
 
@@ -99,7 +101,7 @@ async def rest(request, headers, method, path, **options):
         raise HTTPException(502, f"Kontrak kolom, relasi atau RPC untuk {path} tidak cocok dengan schema." + suffix)
     if code == "42501" or response.status_code == 403:
         raise HTTPException(403, "Akses database ditolak pada " + path +
-                            ". Jalankan supabase/migrations/008_grants.sql di Supabase SQL Editor untuk memperbaiki GRANT peran authenticated." + suffix)
+                            ". Periksa autentikasi backend gate, peran akun, dan kebijakan RLS bersama pengelola." + suffix)
     if response.status_code == 401:
         raise HTTPException(401, "Supabase menolak autentikasi permintaan." + suffix)
     if code == "57014" or response.status_code == 504:
@@ -109,7 +111,7 @@ async def rest(request, headers, method, path, **options):
     if code == "55P03":
         raise HTTPException(409, "Coverage sedang sibuk; transaksi dibatalkan. Periksa kembali sebelum mencoba lagi.")
     if code == "PT409":
-        raise HTTPException(409, "Kondisi PO telah berubah. Periksa status, sisa jumlah, dan riwayat penerimaan.")
+        raise HTTPException(409, "Data transaksi berubah. Periksa harga, stok, status PO, dan sisa penerimaan sebelum mencoba lagi.")
     if code == "23505":
         raise HTTPException(409, "SKU, QR, atau identitas transaksi telah digunakan.")
     if code == "23503":
@@ -141,8 +143,8 @@ def pattern(text):
 
 
 
-PRODUCT_FIELDS = "id,sku,name,category,unit,supplier_id,min_stock,stock,qr_code,created_at,stock_status"
-PRODUCT_BASE_FIELDS = "id,sku,name,category,unit,supplier_id,min_stock,stock,qr_code,created_at"
+PRODUCT_FIELDS = "id,sku,name,category,unit,supplier_id,min_stock,stock,qr_code,created_at,stock_status,category_id,is_active,batch_count,expiration_status"
+PRODUCT_BASE_FIELDS = "id,sku,name,category,unit,supplier_id,min_stock,stock,qr_code,created_at,category_id,is_active"
 SALES_FIELDS = "id,product_id,batch_id,qty,sold_on,created_by,created_at"
 
 
@@ -173,6 +175,38 @@ async def attach_financials(request, headers, rows, kind):
         raise HTTPException(502, str(error)) from None
 
 
+async def resolve_product_category(request, headers, payload, old=None):
+    """Resolve submitted FK through RLS. 023 derives category_id from canonical text;
+    avoid needing new column-write grants or altering an applied migration.
+    """
+    if "category_id" not in payload:
+        return payload
+    identity = payload.pop("category_id")
+    if identity is None:
+        payload.setdefault("category", None)
+        return payload
+    rows = await rest(request, headers, "GET", "product_categories", params={
+        "select": "id,name,is_active", "id": "eq." + str(identity), "limit": 1})
+    if not rows:
+        raise HTTPException(422, "Kategori tidak terdaftar. Pilih kategori dari daftar.")
+    category = rows[0]
+    if not category.get("is_active") and (old is None or str(old.get("category_id")) != str(identity)):
+        raise HTTPException(422, "Kategori tidak aktif tidak dapat dipilih untuk produk ini.")
+    payload["category"] = category["name"]
+    return payload
+
+
+async def attach_product_suppliers(request, headers, rows):
+    identities = sorted({str(row["supplier_id"]) for row in rows if row.get("supplier_id")})
+    if not identities:
+        return rows
+    suppliers = await rest(request, headers, "GET", "inventory_suppliers", params={
+        "select": "*", "id": "in.(" + ",".join(identities) + ")", "limit": len(identities)})
+    lookup = {str(row["id"]): row for row in suppliers}
+    return [dict(row, supplier_name=lookup.get(str(row.get("supplier_id")), {}).get("name"),
+                 supplier_code=lookup.get(str(row.get("supplier_id")), {}).get("code")) for row in rows]
+
+
 def master_routes(name, table, schema, search_columns, sortable):
     def projection(role):
         if name == "products":
@@ -182,8 +216,8 @@ def master_routes(name, table, schema, search_columns, sortable):
     @router.get("/" + name, name="list_" + name)
     async def listing(request: Request, caller: Caller, headers: Headers, offset: Offset = 0, limit: Limit = 25,
                       q: Annotated[str, Query(max_length=200)] = "", sort: str | None = None, descending: bool = False,
-                      product_id: UUID | None = None, supplier_id: UUID | None = None, category: str | None = None,
-                      stock_status: Literal["rendah", "habis", "aman"] | None = None,
+                      product_id: UUID | None = None, supplier_id: UUID | None = None, category: str | None = None, category_id: UUID | None = None, available: bool = False,
+                      stock_status: Literal["rendah", "habis", "aman"] | None = None, active: bool | None = None, expiration_status: Literal["expired","expiring_30","safe","unbatched"] | None = None,
                       start: date | None = None, end: date | None = None, max_lead_days: Annotated[int | None, Query(ge=0)] = None):
         sort = sort or sortable[0]
         if sort not in sortable:
@@ -193,12 +227,17 @@ def master_routes(name, table, schema, search_columns, sortable):
         if q.strip():
             params["or"] = "(" + ",".join(col + ".ilike." + pattern(q.strip()) for col in search_columns) + ")"
         if name == "products":
-            for key, value in (("category", category), ("stock_status", stock_status), ("supplier_id", supplier_id)):
+            for key, value in (("category", category), ("category_id", category_id), ("stock_status", stock_status), ("supplier_id", supplier_id)):
                 if value is not None:
                     params[key] = f"eq.{value}"
+        if name == "products" and expiration_status is not None:
+            params["expiration_status"]="eq."+expiration_status
+        if name == "products" and active is not None:
+            params["is_active"] = "eq."+str(active).lower()
         if name == "suppliers" and max_lead_days is not None:
             params["lead_time_days"] = f"lte.{max_lead_days}"
         if name == "batches":
+            if available: params["qty"] = "gt.0"
             if product_id:
                 params["product_id"] = f"eq.{product_id}"
             add_dates(params, "expiry_date", start, end)
@@ -208,6 +247,8 @@ def master_routes(name, table, schema, search_columns, sortable):
                 row.pop("buy_price", None)
             if caller.role in ("owner", "admin"):
                 rows = await attach_financials(request, headers, rows, "products")
+        if name == "products":
+            rows = await attach_product_suppliers(request, headers, rows)
         if name == "batches":
             today = datetime.now(Day).date()
             threshold = expiry_warning_days()
@@ -225,6 +266,7 @@ def master_routes(name, table, schema, search_columns, sortable):
             rows[0].pop("buy_price", None)
             if caller.role in ("owner", "admin"):
                 rows = await attach_financials(request, headers, rows, "products")
+            rows = await attach_product_suppliers(request, headers, rows)
         return rows[0]
 
     @router.post("/" + name, status_code=201, name="create_" + name)
@@ -234,6 +276,8 @@ def master_routes(name, table, schema, search_columns, sortable):
         if name == "products":
             # The financial RPC is deliberately not called after a successful write:
             # a subsequent read failure must not make the client retry an insert.
+            options["json"]["sku"] = None  # 023 sequence is the sole generator for new API products.
+            options["json"] = await resolve_product_category(request, headers, options["json"])
             options["params"] = {"select": PRODUCT_BASE_FIELDS}
         rows = await rest(request, {**headers, "Prefer": "return=representation"}, "POST", "products" if name == "products" else table, **options)
         if name == "products":
@@ -255,14 +299,23 @@ def master_routes(name, table, schema, search_columns, sortable):
             raise HTTPException(422, "Kolom perubahan tidak diizinkan.")
         old = await detail(item_id, request, caller, headers)
         try:
-            merged = schema.model_validate({**{key: old[key] for key in schema.model_fields}, **body})
+            merged = schema.model_validate({**{key: old.get(key,schema.model_fields[key].default) for key in schema.model_fields}, **body})
         except ValidationError:
             raise HTTPException(422, "Nilai perubahan tidak valid.") from None
+        payload = merged.model_dump(mode="json", include=set(body))
+        if name == "products":
+            for identity in ("sku", "qr_code"):
+                if identity in body and body[identity] != old.get(identity):
+                    raise HTTPException(422, "SKU dan QR permanen tidak dapat diubah setelah produk dibuat.")
+                payload.pop(identity, None)
+            payload = await resolve_product_category(request, headers, payload, old)
+            if not payload:
+                return product_write_response(old)
         params = {"id": f"eq.{item_id}"}
         if name == "products":
             params["select"] = PRODUCT_BASE_FIELDS
         rows = await rest(request, {**headers, "Prefer": "return=representation"}, "PATCH", "products" if name == "products" else table,
-                          params=params, json=merged.model_dump(mode="json", include=set(body)))
+                          params=params, json=payload)
         if not rows:
             raise HTTPException(404, "Data tidak ditemukan.")
         if name == "products":
@@ -288,6 +341,15 @@ async def lookup_identifier(request: Request, caller: Caller, headers: Headers,
     code = code.strip()
     if not code or any(ord(c) < 32 or ord(c) == 127 for c in code):
         raise HTTPException(422, "Kode tidak valid.")
+    # Typed product QR is stable even if a display SKU changes; reject PO/batch in product context.
+    if code.startswith("STOCKPILOT:"):
+        if not code.startswith("STOCKPILOT:PRODUCT:v1:"):
+            raise HTTPException(422,"Gunakan QR produk pada menu ini.")
+        try: product_id = UUID(code.removeprefix("STOCKPILOT:PRODUCT:v1:"))
+        except ValueError: raise HTTPException(422,"QR produk tidak valid.") from None
+        rows=await rest(request,headers,"GET","inventory_products_operational",params={"select":PRODUCT_FIELDS,"id":"eq."+str(product_id),"limit":1})
+        if not rows: raise HTTPException(404,"Produk tidak ditemukan.")
+        return rows[0]
     # Identifiers are matched literally, never interpreted as URLs or query syntax.
     matches = {}
     for column in ("sku", "qr_code"):
@@ -303,6 +365,12 @@ async def lookup_identifier(request: Request, caller: Caller, headers: Headers,
             matches[identity] = clean
     if len(matches) > 1:
         raise HTTPException(409, "Kode cocok dengan beberapa produk. Periksa identifier.")
+    if not matches and os.getenv("PHASE9_IDENTIFIER_ALIASES_ENABLED", "false").lower()=="true":
+        aliases=await rest(request,headers,"GET","product_identifiers",params={"select":"product_id","code":"eq."+code,"limit":2})
+        if len(aliases)>1: raise HTTPException(409,"Identifier ambigu.")
+        if aliases:
+            rows=await rest(request,headers,"GET","inventory_products_operational",params={"select":PRODUCT_FIELDS,"id":"eq."+str(aliases[0]["product_id"]),"limit":1})
+            for row in rows: matches[str(row["id"])]=row
     if not matches:
         raise HTTPException(404, "Produk dengan kode ini tidak ditemukan.")
     return next(iter(matches.values()))
@@ -330,7 +398,7 @@ async def fefo_candidate(request: Request, caller: Caller, headers: Headers, pro
     return {"batch": {key: row[key] for key in ("id","product_id","batch_code","expiry_date","qty")}}
 
 
-master_routes("products", "inventory_products_operational", Product, ("name", "sku"), ("name", "sku", "stock", "created_at"))
+master_routes("products", "inventory_products_operational", Product, ("name", "sku", "qr_code"), ("name", "sku", "stock", "created_at"))
 master_routes("suppliers", "inventory_suppliers", Supplier, ("name", "contact"), ("name", "lead_time_days", "moq"))
 master_routes("batches", "inventory_batches", Batch, ("batch_code",), ("expiry_date", "batch_code", "qty"))
 

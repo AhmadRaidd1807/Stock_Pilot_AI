@@ -17,6 +17,9 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringCo
 
 if __package__:  # lokal: dijalankan sebagai backend.main
     from .database_client import gate_hook
+    from .pos import router as pos_router
+    from .receiving import router as receiving_router
+    from .categories import router as category_router
     from .business_api import router as business_router
     from .agent_api import router as agent_router
     from .procurement import router as procurement_router
@@ -29,6 +32,9 @@ if __package__:  # lokal: dijalankan sebagai backend.main
     from .security import Caller, Headers, Profile, PROFILE_FIELDS, checked
 else:  # service Vercel dengan root "backend"
     from database_client import gate_hook
+    from pos import router as pos_router
+    from receiving import router as receiving_router
+    from categories import router as category_router
     from business_api import router as business_router
     from agent_api import router as agent_router
     from procurement import router as procurement_router
@@ -63,6 +69,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="StockPilot AI", version="1.0", lifespan=lifespan)
+app.include_router(pos_router)
+app.include_router(receiving_router)
+app.include_router(category_router)
 app.include_router(business_router)
 app.include_router(operations_router)
 app.include_router(procurement_router)
@@ -75,7 +84,7 @@ frontend_origin = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173").strip().
 local_origins = [f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (5173, 5174)]
 allowed_origins = local_origins if frontend_origin in local_origins else [frontend_origin]
 app.add_middleware(CORSMiddleware, allow_origins=allowed_origins,
-                   allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type", "X-Image-Consent"])
+                   allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type", "X-Image-Consent"])
 
 
 @app.exception_handler(RequestValidationError)

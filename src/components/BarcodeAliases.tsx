@@ -1,0 +1,10 @@
+import { FormEvent,useEffect,useState } from 'react';
+import { accountRequest } from '../lib/accounts';
+export default function BarcodeAliases({productId}:{productId:string}){
+ const [code,setCode]=useState(''),[rows,setRows]=useState<{code:string;kinds:string[]}[]>([]),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[ready,setReady]=useState(false);
+ async function load(){setRows(await accountRequest('/categories/product/'+productId+'/barcodes'))}
+ useEffect(()=>{let active=true;void accountRequest<{retail_barcode:{backend:string}}>('/smart-inventory/features').then(async data=>{if(!active||data.retail_barcode.backend!=='available')return;setReady(true);await load()}).catch(()=>{});return()=>{active=false}},[productId]);
+ async function change(value:string,remove=false){setBusy(true);setMessage('');try{await accountRequest('/categories/product/'+productId+'/barcode',{method:'POST',body:JSON.stringify({code:value,remove})});setCode('');await load();setMessage('Mapping tersimpan.')}catch(e){setMessage(e instanceof Error?e.message:'Mapping belum tersimpan.')}finally{setBusy(false)}}
+ if(!ready)return <p className="mt-3 text-xs">Mapping barcode produsen belum diaktifkan oleh pengelola.</p>;
+ return <section className="mt-4 space-y-2"><h3 className="font-semibold">Barcode produsen</h3><div className="flex gap-2"><input aria-label="Barcode produsen" maxLength={240} className="min-w-0 flex-1 rounded border border-line bg-surface p-2" value={code} onChange={e=>setCode(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void change(code)}}}/><button disabled={busy||!code.trim()} onClick={()=>void change(code)}>Hubungkan</button></div><ul>{rows.map(row=><li className="flex justify-between gap-3 py-2" key={row.code}><span>{row.code} / {row.kinds.join(', ')}</span>{row.kinds.includes('barcode')&&<button disabled={busy} onClick={()=>void change(row.code,true)}>Lepaskan alias</button>}</li>)}</ul>{message&&<p role="status">{message}</p>}</section>
+}

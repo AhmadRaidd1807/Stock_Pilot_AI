@@ -10,6 +10,12 @@ import { useTheme } from "../lib/theme";
 import { Role } from "../lib/types";
 const ALL: Role[] = ["Owner", "Admin", "Staf"], OA: Role[] = ["Owner", "Admin"];
 export const NAV = [
+  { to: "/stock-in", label: "Stock-In", roles: OA, ready: true },
+  { to: "/stock-out", label: "Stock-Out", roles: ALL, ready: true },
+  { to: "/label-qr", label: "Label QR", roles: ALL, ready: true },
+  { to: "/kasir", label: "Kasir / POS", roles: ALL, ready: true },
+  { to: "/penerimaan", label: "Penerimaan Barang", roles: OA, ready: true },
+  { to: "/kategori", label: "Kategori Produk", roles: ALL, ready: true },
   { to: "/", label: "Dashboard", roles: ALL, ready: true },
   { to: "/persediaan", label: "Persediaan", roles: ALL, ready: true },
   { to: "/asisten", label: "Asisten AI", roles: OA, ready: true },
@@ -28,6 +34,12 @@ export const NAV = [
 ];
 const ROLE_LABEL: Record<Role, string> = { Owner: "Pemilik Toko", Admin: "Admin Toko", Staf: "Staf Toko" };
 const ICONS: Record<string, string> = {
+  "/stock-in": "M4 4h10v16H4zM21 12H10M14 8l-4 4 4 4",
+  "/stock-out": "M4 4h10v16H4zM10 12h11M17 8l4 4-4 4",
+  "/label-qr": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM19 19h2v2h-2z",
+  "/kasir": "M3 3h18v14H3zM7 21h10M12 17v4M7 7h3M14 7h3",
+  "/penerimaan": "M3 8h18v12H3zM12 3v10M8 9l4 4 4-4",
+  "/kategori": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   "/": "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   "/asisten": "M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z",
   "/persediaan": "M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8",
@@ -46,8 +58,8 @@ const ICONS: Record<string, string> = {
 };
 const GROUPS: [string, string[]][] = [
   ["", ["/", "/asisten", "/notifikasi"]],
-  ["Stok", ["/persediaan", "/batch", "/pergerakan", "/supplier"]],
-  ["Transaksi", ["/penjualan", "/pengadaan", "/persetujuan"]],
+  ["Stok", ["/persediaan", "/stock-in", "/stock-out", "/label-qr", "/kategori", "/batch", "/pergerakan", "/supplier"]],
+  ["Transaksi", ["/kasir", "/penjualan", "/penerimaan", "/pengadaan", "/persetujuan"]],
   ["Kelola", ["/akun", "/audit", "/jadwal", "/laporan", "/pengaturan"]],
 ];
 const Icon = ({ d, className = "size-4" }: { d: string; className?: string }) => (

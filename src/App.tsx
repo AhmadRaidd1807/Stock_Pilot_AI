@@ -1,3 +1,8 @@
+import ManualStockIn from "./components/ManualStockIn";
+import Labels from "./pages/Labels";
+import POS from "./pages/POS";
+import Receiving from "./pages/Receiving";
+import Categories from "./pages/Categories";
 import { PushOnboarding } from "./components/PushSettings";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./lib/auth";
@@ -27,6 +32,12 @@ export default function App() {
             <Route path="/login" element={<Login />} />
             <Route element={<Layout />}>
               <Route index element={<Dashboard />} />
+              <Route path="stock-in" element={<ManualStockIn standalone />} />
+              <Route path="stock-out" element={<Operations key="stock-out" module="stock-movements" direction="out" />} />
+              <Route path="label-qr" element={<Labels />} />
+              <Route path="kasir" element={<POS />} />
+              <Route path="penerimaan" element={<Receiving />} />
+              <Route path="kategori" element={<Categories />} />
               <Route path="persediaan" element={<Inventory />} />
               <Route path="supplier" element={<Operations key="suppliers" module="suppliers" />} />
               <Route path="batch" element={<Operations key="batches" module="batches" />} />

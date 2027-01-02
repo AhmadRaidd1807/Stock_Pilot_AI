@@ -1,3 +1,4 @@
+import { Select } from "./SearchCombobox";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { accountRequest } from "../lib/accounts";
 import { useAuth } from "../lib/auth";
@@ -90,9 +91,9 @@ export default function AutomationPanel({ version }: { version: number }) {
           <CardTitle title="Pengaturan otomasi" hint={owner ? "Berlaku untuk seluruh toko." : "Hanya Owner yang dapat mengubah."} />
           <form onSubmit={(e) => void save(e)} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <label className="block text-sm font-semibold"><span className="mb-1 block">Zona waktu</span>
-              <select disabled={!owner} value={settings.timezone} onChange={(e) => set("timezone", e.target.value)} className={field.replace("block ", "")}>
+              <Select aria-label="Zona waktu otomasi" disabled={!owner} value={settings.timezone} onChange={(e) => set("timezone", e.target.value)} className={field.replace("block ", "")}>
                 {ZONES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-              </select>
+              </Select>
             </label>
             {number("expiry_warning_days", "Peringatan kedaluwarsa (hari)", 1, 365)}
             {number("max_attempts", "Maksimal percobaan", 1, 5)}

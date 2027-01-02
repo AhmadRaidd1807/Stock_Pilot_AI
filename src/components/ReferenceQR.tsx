@@ -1,0 +1,7 @@
+import { useEffect,useState } from 'react';
+export default function ReferenceQR({reference,label}:{reference:string;label:string}){
+ const [image,setImage]=useState(''),[error,setError]=useState('');
+ useEffect(()=>{let active=true;setImage('');import('qrcode').then(q=>q.toDataURL(reference,{width:400,margin:4,errorCorrectionLevel:'M'})).then(url=>{if(active)setImage(url)}).catch(()=>{if(active)setError('QR belum dapat dibuat.')});return()=>{active=false}},[reference]);
+ function print(){const tab=window.open('','_blank');if(!tab)return;tab.opener=null;tab.document.title=label;const title=tab.document.createElement('p');title.textContent=label;const img=tab.document.createElement('img');img.src=image;img.style.width='60mm';tab.document.body.append(title,img);void img.decode().then(()=>tab.print());}
+ return <div className="space-y-2 rounded-xl border border-line p-3"><b>{label}</b>{error&&<p role="alert">{error}</p>}{image&&<><img className="h-40 w-40 bg-white" src={image} alt={label}/><div className="flex flex-wrap gap-3 text-sm"><a href={image} download="stockpilot-reference.png">Unduh PNG</a><button type="button" onClick={print}>Cetak QR</button></div></>}<label className="block text-sm">Reference<input readOnly className="block w-full rounded border border-line bg-surface p-2" value={reference} onFocus={e=>e.target.select()}/></label><p className="text-xs text-ink/60">QR adalah identifier. Penerimaan tetap membutuhkan login dan konfirmasi.</p></div>
+}

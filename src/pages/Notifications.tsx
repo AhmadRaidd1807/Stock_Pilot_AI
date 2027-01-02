@@ -82,7 +82,7 @@ export default function Notifications() {
                 <p className="mt-2 whitespace-pre-line text-sm">{n.body}</p>
                 {n.ai_summary && <div className="mt-3 rounded-xl bg-teal/10 p-3 text-sm"><p className="font-semibold text-teal">Ringkasan AI</p><p className="whitespace-pre-line">{n.ai_summary}</p></div>}
                 <div className="mt-3 flex flex-wrap items-center gap-3 text-sm font-semibold text-teal">
-                  {target && <Link to={target[0]} onClick={() => void markRead([n.id])}>{target[1]}</Link>}
+                  {manager&&n.kind==="draft_po"&&<Link to="/penerimaan" onClick={()=>void markRead([n.id])}>Buka penerimaan barang</Link>}{target && <Link to={target[0]} onClick={() => void markRead([n.id])}>{target[1]}</Link>}
                   {manager && REPORTS.includes(n.kind) && !n.ai_summary && <button onClick={() => void summarize(n.id)} disabled={!!busy} className="disabled:opacity-50">{busy === n.id ? "Menulis ringkasan..." : "Tulis ringkasan AI"}</button>}
                   {!n.is_read && <button onClick={() => void markRead([n.id])}>Tandai dibaca</button>}
                 </div>

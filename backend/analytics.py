@@ -778,7 +778,7 @@ async def procurement_report(request: Request,caller: Caller,headers: Headers,
     now=datetime.now(JAKARTA)
     start,end,_=analytics_period(days,now.date(),start,end,completed=False)
     begin=start.isoformat()+'T00:00:00+07:00'; finish=(end+timedelta(days=1)).isoformat()+'T00:00:00+07:00'
-    orders=await read_bounded(request,headers,'purchase_orders',{'select':'id,supplier_id,status,fulfillment,created_at,ordered_at',
+    orders=await read_bounded(request,headers,'purchase_orders',{'select':'id,supplier_id,status,fulfillment,created_at,ordered_at,receiving_cancelled_at',
         'and':'(created_at.gte.'+begin+',created_at.lt.'+finish+')','order':'id.asc',
         **({'supplier_id':'eq.'+str(supplier_id)} if supplier_id else {})},cap=200)
     order_by_id={row['id']:row for row in orders}; items=[]
@@ -810,7 +810,7 @@ async def procurement_report(request: Request,caller: Caller,headers: Headers,
         receipt_ids.add(row['id']); received[row['item_id']]+=row['qty']
     statuses=defaultdict(int); suppliers=defaultdict(int); grouped=defaultdict(lambda:[0,0,0,0]); value=Decimal(0)
     for order in orders:
-        state=order['status'] if order['status']!='approved' else 'approved_'+order['fulfillment']
+        state='approved_cancelled' if order.get('receiving_cancelled_at') else order['status'] if order['status']!='approved' else 'approved_'+order['fulfillment']
         statuses[state]+=1; suppliers[order['supplier_id']]+=1
     for item in items:
         order=order_by_id[item['po_id']]; done=received[item['id']]; left=item['qty']-done
@@ -818,7 +818,7 @@ async def procurement_report(request: Request,caller: Caller,headers: Headers,
             raise HTTPException(502,'Status dan jumlah penerimaan PO tidak konsisten.')
         totals=grouped[item['product_id']]; totals[3]+=done
         if order['status']=='draft': totals[0]+=left
-        elif order['status']=='approved':
+        elif order['status']=='approved' and not order.get('receiving_cancelled_at'):
             if order['fulfillment']=='pending_order': totals[1]+=left
             elif order['fulfillment'] in ('ordered','partially_received'): totals[2]+=left
             if order['fulfillment']!='received': value+=Decimal(str(item['unit_cost']))*left

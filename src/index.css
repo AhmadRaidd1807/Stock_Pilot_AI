@@ -171,3 +171,40 @@ p[role="status"]::before { content: "i"; }
 
 /* Pilihan supplier/produk di dalam popup memenuhi kolom */
 dialog label > div > input, dialog label > div > select { flex: 1 1 12rem; }
+/* Persediaan: containment and opaque sticky cells; other module tables retain .stack. */
+.inventory-scroll { display:block; width:100%; max-width:100%; min-width:0; max-height:70dvh; overflow:auto; overscroll-behavior:contain; border:1px solid var(--color-line); border-radius:.8rem; isolation:isolate; }
+.inventory-table { width:100%; border-collapse:separate; border-spacing:0; font-size:.82rem; line-height:1.35; }
+.inventory-table th { position:sticky; top:0; z-index:3; background:var(--color-surface-soft); padding:.6rem .65rem; text-align:left; font-size:.7rem; color:var(--color-ink); border-bottom:1px solid var(--color-line); }
+.inventory-table td { padding:.45rem .65rem; white-space:nowrap; border-bottom:1px solid var(--color-line); }
+.inventory-table tbody tr:last-child td { border-bottom:0; }
+.inventory-table tbody tr:hover td { background:var(--color-surface-soft); }
+.inventory-table .inventory-text { min-width:8rem; max-width:15rem; white-space:normal; overflow-wrap:anywhere; }
+.inventory-table .inventory-sticky-action { position:sticky; right:0; z-index:2; min-width:7.5rem; width:7.5rem; background:var(--color-surface); border-left:1px solid var(--color-line); box-shadow:-5px 0 8px -7px #0008; }
+.inventory-table th.inventory-sticky-action { top:0; z-index:4; background:var(--color-surface-soft); }
+.inventory-actions { display:flex; flex:none; align-items:center; justify-content:flex-end; gap:.3rem; }
+.inventory-action { display:inline-flex; align-items:center; justify-content:center; gap:.25rem; min-width:2rem; min-height:2rem; padding:.3rem .5rem; border:1px solid var(--color-line); border-radius:.5rem; background:var(--color-surface); font-size:.78rem; font-weight:600; }
+.inventory-action:hover { background:var(--color-surface-soft); }
+.inventory-edit { color:var(--color-teal); }
+.inventory-action:disabled { opacity:.45; pointer-events:none; }
+.inventory-cards { display:none; }
+@media(max-width:767px) {
+ .inventory-scroll { display:none; }
+ .inventory-cards { display:grid; min-width:0; gap:.65rem; }
+ .inventory-card { min-width:0; border:1px solid var(--color-line); border-radius:.85rem; padding:.75rem; background:var(--color-surface); }
+ .inventory-actions .inventory-action { min-height:2.5rem; }
+}
+
+/* Shared searchable/static/async dropdown system, including native dialog top layer. */
+.combo-root { max-width:100%; font-weight:400; }
+.combo-input { display:block; min-width:0; width:100%; min-height:2.65rem; border:1px solid var(--color-line); border-radius:.75rem; padding:.5rem 2rem .5rem .9rem; background:var(--color-surface); color:var(--color-ink); font-size:.875rem; outline:none; }
+.combo-input:focus { border-color:var(--color-teal); box-shadow:0 0 0 2px color-mix(in srgb,var(--color-teal) 20%,transparent); }
+.combo-input:disabled { opacity:.5; cursor:not-allowed; }
+.combo-panel { box-sizing:border-box; z-index:1000; overflow:auto; border:1px solid var(--color-line); border-radius:.8rem; padding:.4rem; background:var(--color-surface); color:var(--color-ink); box-shadow:0 12px 36px #0003; }
+.combo-panel::backdrop { background:transparent; }
+.combo-option { cursor:pointer; border-radius:.5rem; padding:.55rem .7rem; font-size:.875rem; overflow-wrap:anywhere; }
+.combo-option:hover,.combo-option-active,.combo-option[aria-selected=true] { background:color-mix(in srgb,var(--color-teal) 15%,var(--color-surface)); color:var(--color-teal); }
+.combo-option[aria-disabled=true] { opacity:.45; cursor:not-allowed; }
+
+@keyframes combo-reveal { from { opacity:0; } to { opacity:1; } }
+.combo-panel { animation:combo-reveal .12s ease-out; }
+@media(prefers-reduced-motion:reduce) { .combo-panel { animation:none; } }

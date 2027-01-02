@@ -16,7 +16,7 @@ else:
 
 router = APIRouter(prefix="/api/v1/purchase-orders")
 fields = ("id,code,status,supplier_id,reason,notes,revision,created_by_ai,created_at,decided_at,"
-          "ordered_at,fulfillment,needs_review,review_note,decision_note,suppliers(name),"
+          "receiving_cancelled_at,receiving_cancelled_by,receiving_cancelled_reason,ordered_at,fulfillment,needs_review,review_note,decision_note,suppliers(name),"
           "purchase_order_items:po_lines")
 
 
@@ -125,3 +125,10 @@ async def receive(po_id: UUID, body: Receipt, request: Request, caller: Caller, 
     return {"id": await rest(request, headers, "POST", "rpc/receive_po_item", json={
         "p_po": str(po_id), "p_item": str(body.item_id), "p_request": str(body.request_id),
         "p_qty": body.qty, "p_batch": str(body.batch_id) if body.batch_id else None, "p_note": body.note})}
+
+class CancelReceiving(Input):
+ reason:str=Field(min_length=1,max_length=500)
+@router.post('/{po_id}/cancel-receiving')
+async def cancel_receiving(po_id:UUID,body:CancelReceiving,request:Request,caller:Caller,headers:Headers):
+ if caller.role!='owner':raise HTTPException(403,'Hanya Owner dapat membatalkan sisa penerimaan.')
+ return {'id':await rest(request,headers,'POST','rpc/cancel_po_receiving',json={'p_po':str(po_id),'p_reason':body.reason})}

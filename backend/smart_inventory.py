@@ -40,7 +40,7 @@ async def features(caller: Caller):
         "qr_management":{"backend":"not_required","frontend":"implemented","detail":"Label lokal memakai identifier terdaftar."},
         "local_image_decoding":{"backend":"not_required","frontend":"implemented","detail":"Dukungan bergantung browser."},
         "scanner":{"backend":"available","frontend":"implemented","detail":"Kamera memerlukan dukungan browser dan izin pengguna."},
-        "retail_barcode":{"backend":"disabled","frontend":"not_implemented","detail":"Migration 016 belum diverifikasi."},
+        "retail_barcode":{"backend":"available" if os.getenv("PHASE9_IDENTIFIER_ALIASES_ENABLED", "false").lower()=="true" else "disabled","frontend":"implemented","detail":"Aktifkan flag hanya setelah migration 026 diterapkan dan diverifikasi."},
         "ai_extraction":{"backend":"available" if vision_configured() else "disabled","frontend":"implemented","detail":"Memerlukan provider Gemini terkonfigurasi dan persetujuan pengguna; kemampuan model diuji saat permintaan."},
         "stock_opname_preview":{"backend":"available","frontend":"implemented","detail":"Preview dan pemeriksaan ulang read-only."},
         "atomic_stock_opname":{"backend":"disabled","frontend":"not_implemented","detail":"Validasi stok atomik belum tersedia."},

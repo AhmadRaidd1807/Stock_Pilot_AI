@@ -5,7 +5,7 @@ export type Product = Supplier & { supplier_id: string; buy_price: number };
 export type Batch = { id: string; batch_code: string; expiry_date: string };
 type Receipt = { id: string; qty: number; created_at: string; note: string; actor_id: string; profiles: { full_name: string }; product_batches: Batch | null };
 export type Item = { id: string; product_id: string; qty: number; cost_text: string; subtotal: string; received: number; remaining: number; products: { name: string; unit: string }; po_receipts: Receipt[] };
-export type Order = { id: string; code: string; supplier_id: string; suppliers: Supplier | null; status: string; fulfillment: string; notes: string | null; reason: string | null; revision: number; created_by_ai: boolean; created_at: string; ordered_at: string | null; decided_at: string | null; total: string; purchase_order_items: Item[] };
+export type Order = { receiving_cancelled_at?:string|null;receiving_cancelled_reason?:string|null; id: string; code: string; supplier_id: string; suppliers: Supplier | null; status: string; fulfillment: string; notes: string | null; reason: string | null; revision: number; created_by_ai: boolean; created_at: string; ordered_at: string | null; decided_at: string | null; total: string; purchase_order_items: Item[] };
 
 export function money(value: string) {
   const [whole, fraction] = value.split(".");
